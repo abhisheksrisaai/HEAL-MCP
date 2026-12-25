@@ -1,6 +1,6 @@
-# heal-mcp
+# 🩹 HEAL-MCP
 
-[![CI](https://github.com/abhisheksrisaai/heal-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhisheksrisaai/heal-mcp/actions/workflows/ci.yml) [![PyPI prerelease](https://img.shields.io/pypi/v/heal-mcp?include_prereleases)](https://pypi.org/project/heal-mcp/) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/abhisheksrisaai/HEAL-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhisheksrisaai/HEAL-MCP/actions/workflows/ci.yml) [![PyPI prerelease](https://img.shields.io/pypi/v/heal-mcp?include_prereleases)](https://pypi.org/project/heal-mcp/) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Review broken Playwright locators with evidence from the page. heal-mcp uses the intended element's role, accessible name, and scope to propose a replacement. It explains conflicting or missing evidence and refuses when it can't identify a unique target.
 
@@ -70,4 +70,4 @@ After an attachment timeout, the fixture captures evidence in the configured sco
 
 - [Benchmark results](benchmarks/RESULTS.md) compare repair accuracy, refusals, and false passes on local fixtures.
 - [Contributing](CONTRIBUTING.md) covers the code layout, tests, and release workflow.
-- [Changelog](CHANGELOG.md) and [GitHub releases](https://github.com/abhisheksrisaai/heal-mcp/releases) track shipped changes.
+- [Changelog](CHANGELOG.md) and [GitHub releases](https://github.com/abhisheksrisaai/HEAL-MCP/releases) track shipped changes.

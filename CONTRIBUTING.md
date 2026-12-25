@@ -1,4 +1,4 @@
-# Contributing to heal-mcp
+# Contributing to HEAL-MCP
 
 Use Python 3.11+ and Node.js 22.18+. Start from the repository root:
 
