@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm test
+      - name: Build and test installed package
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          python -m venv "$RUNNER_TEMP/heal-mcp-wheel"
+          "$RUNNER_TEMP/heal-mcp-wheel/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/heal-mcp-wheel/bin/python" -m unittest discover -s tests -p test_mcp.py -v
+      - uses: actions/checkout@v4
+        with:
+          repository: abhisheksrisaai/autoheal-qa
+          ref: b551df07a4dbdf4c28e24b832fa143e73a3457da
+          path: upstream-autoheal
+      - name: Build AutoHeal baseline
+        working-directory: upstream-autoheal
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - name: Run offline comparison
+        env:
+          AUTOHEAL_DIR: ${{ github.workspace }}/upstream-autoheal
+          HEALWRIGHT_PYTHON: ${{ runner.temp }}/healwright/bin/python
+        run: |
+          python -m venv "$RUNNER_TEMP/healwright"
+          "$HEALWRIGHT_PYTHON" -m pip install healwright==0.1.0
+          npm run benchmark

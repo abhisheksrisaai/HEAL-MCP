@@ -1,0 +1,31 @@
+# Offline locator-repair comparison
+
+Ten synthetic click cases per healer. Each proposed locator is run on the same fresh fixture in offline Chromium. A deliberately broad assertion checks that a click updated the counter. A separate oracle checks which action actually ran.
+
+| Healer | Correct repairs (7 possible) | Correct refusals (3 expected) | False passes | Missed repairs | Replay failures |
+|---|---:|---:|---:|---:|---:|
+| heal-mcp | 5 | 3 | 0 | 2 | 0 |
+| AutoHeal | 2 | 0 | 0 | 0 | 8 |
+| Healwright | 6 | 0 | 3 | 0 | 1 |
+
+These outcomes are exclusive. A false pass means the broad assertion passed after the wrong click, or after any click in a case that requires refusal. A replay failure means a proposal failed to resolve or click, or the assertion failed. A missed repair is a refusal where the fixture has a valid target.
+
+- **heal-mcp** missed the case without a known-good identity and the case where both the label and scope changed.
+- **AutoHeal** made no false passes. Its offline heuristic frequently proposed a cart link for the cart-button cases. Those attempts failed at replay and are not counted as refusals.
+- **Healwright** selected the demo login, the remaining bike light after the backpack was removed, and one of two equally plausible login buttons. All three clicks satisfied the broad assertion.
+
+The fixtures are small and intentionally expose wrong-target passes. This measures the configurations below. It does not estimate production error rates or compare model-backed repair modes. Inputs follow each API: heal-mcp gets a prior identity where the case provides one, AutoHeal gets an intent and accessibility snapshot, and Healwright's heuristic gets the original selector and a structured snapshot of current buttons. The scoring oracle is withheld from all adapters.
+
+## Reproduce
+
+Use Node.js 22.18+ and a Python 3.11+ environment. In a separate AutoHeal checkout, build commit [`b551df0`](https://github.com/abhisheksrisaai/autoheal-qa/tree/b551df07a4dbdf4c28e24b832fa143e73a3457da) with `npm ci --ignore-scripts` and `npm run build`. Install [`healwright==0.1.0`](https://pypi.org/project/healwright/0.1.0/) in a separate Python environment. The comparison uses AutoHeal's real healer and locator resolver with its offline heuristic and a cold knowledge base per case. For Healwright it invokes `SelectorAnalyzer.analyze`, including its built-in fallback. The heal-mcp lane invokes the shared TypeScript engine with a scoped browser match check. Stdio interoperability is covered separately by the MCP integration suite.
+
+```sh
+npm ci
+npx playwright install chromium --only-shell
+AUTOHEAL_DIR=/absolute/path/to/autoheal-qa \
+  HEALWRIGHT_PYTHON=/absolute/path/to/healwright-venv/bin/python \
+  npm run benchmark
+```
+
+The command prints per-case results and fails if heal-mcp produces a false pass, fails to refuse any of the required-refusal cases, or repairs no positive case. `HEAL_BENCH_TIMEOUT_MS` overrides the click timeout.

@@ -1,0 +1,13 @@
+{
+  "name": "heal-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test benchmarks/score.test.mjs && playwright test",
+    "benchmark": "node benchmarks/compare.mjs",
+    "test:baseline": "playwright test benchmarks/baseline.spec.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.0"
+  }
+}
