@@ -13,15 +13,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22.18.0'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - run: npm ci
+      - run: npm run typecheck
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm test
       - name: Build and test installed package
@@ -32,7 +33,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/heal-mcp-wheel"
           "$RUNNER_TEMP/heal-mcp-wheel/bin/python" -m pip install dist/*.whl
           "$RUNNER_TEMP/heal-mcp-wheel/bin/python" -m unittest discover -s tests -p test_mcp.py -v
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: abhisheksrisaai/autoheal-qa
           ref: b551df07a4dbdf4c28e24b832fa143e73a3457da
