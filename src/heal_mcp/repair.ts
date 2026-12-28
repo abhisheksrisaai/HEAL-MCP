@@ -1,60 +1,140 @@
-const identityFields = ['role', 'name', 'scope'] as const;
-type IdentityField = typeof identityFields[number];
-type TargetIdentity = Record<IdentityField, string>;
-
+const fields = ['testId', 'role', 'name', 'scope', 'elementId', 'tag', 'inputType', 'placeholder'] as const;
+type Field = typeof fields[number];
+export type Identity = Partial<Record<Exclude<Field, 'scope'>, string>> & { scope?: string | string[] };
+export type Candidate = Identity & { id: string; observedAbsent?: Field[] };
+export type MatchingConfig = { threshold?: number; margin?: number };
 export type RepairRequest = {
   failure: 'locator_missing' | 'assertion_mismatch' | 'timing' | 'unknown';
-  knownTarget?: TargetIdentity;
-  candidates: ReadonlyArray<Partial<TargetIdentity> & { id: string }>;
+  knownTarget?: Identity;
+  candidates: ReadonlyArray<Candidate>;
+  evidenceVersion?: number | string;
+  matchingConfig?: MatchingConfig;
 };
-
-type CandidateEvidence = {
-  candidateId: string;
-  matches: IdentityField[];
-  conflicts: IdentityField[];
-  missing: IdentityField[];
+type Refusal = 'unsupported_failure' | 'insufficient_evidence' | 'no_matching_target' | 'ambiguous_target' | 'low_confidence' | 'insufficient_margin';
+export type CandidateEvidence = {
+  candidateId: string; matches: Field[]; conflicts: Field[]; missing: Field[];
+  score: number; possibleScore: number; scopeLevel?: number;
 };
+export type RepairResult = (
+  | { status: 'proposed'; candidateId: string; locator: Identity; tier: 'proposed'; confidence: number }
+  | { status: 'refused'; reason: Refusal; tier: 'proposed'; confidence: number }
+) & { evidence: CandidateEvidence[]; evidenceVersion: 1 };
 
-type Refusal = 'unsupported_failure' | 'insufficient_evidence' | 'no_matching_target' | 'ambiguous_target';
-
-export function diagnoseFailure({ failure, knownTarget }: Pick<RepairRequest, 'failure' | 'knownTarget'>) {
-  if (failure !== 'locator_missing') {
-    return { failure, eligible: false, reason: 'unsupported_failure' } as const;
-  }
-  if (!knownTarget || identityFields.some((field) => !knownTarget[field].trim())) {
-    return { failure, eligible: false, reason: 'insufficient_evidence' } as const;
-  }
-  return { failure, eligible: true, target: knownTarget } as const;
+export function normalize(value: string): string {
+  return value.normalize('NFKC').toLocaleLowerCase('und')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 }
 
-export type RepairResult = (
-  | { status: 'proposed'; candidateId: string; locator: TargetIdentity }
-  | { status: 'refused'; reason: Refusal }
-) & { evidence: CandidateEvidence[] };
+function nonempty(value: unknown): value is string {
+  return typeof value === 'string' && normalize(value).length > 0;
+}
 
-/** Propose a scoped locator from captured evidence. Browser verification happens separately. */
-export function proposeRepair({ failure, knownTarget, candidates }: RepairRequest): RepairResult {
+function scopeValues(value: string | string[] | undefined): string[] {
+  return Array.isArray(value) ? value.filter(nonempty) : nonempty(value) ? [value] : [];
+}
+
+function nameSimilarity(a: string, b: string): number {
+  if (normalize(a) === normalize(b)) return 1;
+  const first = new Set(normalize(a).split(' '));
+  const second = new Set(normalize(b).split(' '));
+  const overlap = [...first].filter((word) => second.has(word)).length;
+  return overlap / Math.max(first.size, second.size);
+}
+
+function weights(target: Identity): Partial<Record<Field, number>> {
+  if (nonempty(target.testId)) {
+    const rest = fields.filter((field) => field !== 'testId' && field !== 'role'
+      && (field === 'scope' ? scopeValues(target.scope).length : nonempty(target[field])));
+    const roleWeight = nonempty(target.role) ? 0.1 : 0;
+    const restWeight = rest.length ? (0.2 - roleWeight) / rest.length : 0;
+    const testIdWeight = rest.length ? 0.8 : 1 - roleWeight;
+    return {
+      testId: testIdWeight,
+      ...(roleWeight ? { role: roleWeight } : {}),
+      ...Object.fromEntries(rest.map((field) => [field, restWeight])),
+    };
+  }
+  const base: Partial<Record<Field, number>> = {
+    testId: 0.55, role: 0.12, name: 0.23, scope: 0.23,
+    elementId: 0.25, tag: 0.06, inputType: 0.06, placeholder: 0.12,
+  };
+  const active = fields.filter((field) => field === 'scope' ? scopeValues(target.scope).length : nonempty(target[field]));
+  const total = active.reduce((sum, field) => sum + (base[field] ?? 0), 0);
+  return Object.fromEntries(active.map((field) => [field, (base[field] ?? 0) / total]));
+}
+
+export function diagnoseFailure({ failure, knownTarget }: Pick<RepairRequest, 'failure' | 'knownTarget'>) {
+  if (failure !== 'locator_missing') return { failure, eligible: false, reason: 'unsupported_failure', evidenceVersion: 1 } as const;
+  const hasTestId = nonempty(knownTarget?.testId);
+  const hasAccessibleIdentity = nonempty(knownTarget?.role) && nonempty(knownTarget?.name)
+    && scopeValues(knownTarget?.scope).length > 0;
+  if (!hasTestId && !hasAccessibleIdentity) {
+    return { failure, eligible: false, reason: 'insufficient_evidence', evidenceVersion: 1 } as const;
+  }
+  return { failure, eligible: true, target: knownTarget!, evidenceVersion: 1 } as const;
+}
+
+/** Deterministic proposal only. No browser action is performed here. */
+export function proposeRepair({ failure, knownTarget, candidates, matchingConfig }: RepairRequest): RepairResult {
   const diagnosis = diagnoseFailure({ failure, knownTarget });
-  if (!diagnosis.eligible) return { status: 'refused', reason: diagnosis.reason, evidence: [] };
+  const refused = (reason: Refusal, evidence: CandidateEvidence[] = [], confidence = 0): RepairResult =>
+    ({ status: 'refused', reason, tier: 'proposed', confidence, evidence, evidenceVersion: 1 });
+  if (!diagnosis.eligible) return refused(diagnosis.reason);
   const target = diagnosis.target;
-
+  const fieldWeights = weights(target);
+  const threshold = matchingConfig?.threshold ?? 0.85;
+  const margin = matchingConfig?.margin ?? 0.15;
+  if (![threshold, margin].every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) {
+    throw new RangeError('Matching threshold and margin must be between 0 and 1.');
+  }
   const evidence = candidates.map((candidate): CandidateEvidence => {
-    const comparison: CandidateEvidence = { candidateId: candidate.id, matches: [], conflicts: [], missing: [] };
-    for (const field of identityFields) {
-      const value = candidate[field];
-      if (!value?.trim()) comparison.missing.push(field);
-      else if (value === target[field]) comparison.matches.push(field);
-      else comparison.conflicts.push(field);
+    const result: CandidateEvidence = { candidateId: candidate.id, matches: [], conflicts: [], missing: [], score: 0, possibleScore: 0 };
+    for (const field of fields) {
+      const weight = fieldWeights[field];
+      if (weight === undefined) continue;
+      const expected = field === 'scope' ? scopeValues(target.scope) : [target[field] as string];
+      const observed = field === 'scope' ? scopeValues(candidate.scope) : nonempty(candidate[field]) ? [candidate[field] as string] : [];
+      if (!observed.length) {
+        result.missing.push(field);
+        if (!candidate.observedAbsent?.includes(field)) result.possibleScore += weight;
+        continue;
+      }
+      const level = observed.findIndex((value) => expected.some((item) => normalize(item) === normalize(value)));
+      if (level >= 0) {
+        result.matches.push(field);
+        result.score += weight;
+        result.possibleScore += weight;
+        if (field === 'scope') result.scopeLevel = level;
+      } else if (field === 'name') {
+        const similarity = Math.max(...observed.flatMap((value) => expected.map((item) => nameSimilarity(item, value))));
+        result.conflicts.push(field);
+        result.score += weight * similarity;
+        result.possibleScore += weight * similarity;
+      } else {
+        result.conflicts.push(field);
+      }
     }
-    return comparison;
+    result.score = Number(result.score.toFixed(6));
+    result.possibleScore = Number(result.possibleScore.toFixed(6));
+    return result;
   });
-
-  const plausible = evidence.filter((item) => item.conflicts.length === 0);
-  const matches = plausible.filter((item) => item.missing.length === 0);
-  if (matches.length > 1) return { status: 'refused', reason: 'ambiguous_target', evidence };
-  if (plausible.length > matches.length) return { status: 'refused', reason: 'insufficient_evidence', evidence };
-  const match = matches[0];
-  if (!match) return { status: 'refused', reason: 'no_matching_target', evidence };
-
-  return { status: 'proposed', candidateId: match.candidateId, locator: { ...target }, evidence };
+  const ranked = [...evidence].sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  if (!best) return refused('no_matching_target', evidence);
+  const confidence = best.score;
+  if (best.missing.length && best.possibleScore >= threshold && best.score < threshold) {
+    return refused('insufficient_evidence', evidence, confidence);
+  }
+  const testIdMatch = best.matches.includes('testId');
+  if (best.conflicts.some((field) => field !== 'name' && !(testIdMatch && field === 'scope'))) {
+    return refused('no_matching_target', evidence, confidence);
+  }
+  if (best.score < threshold) return refused('low_confidence', evidence, confidence);
+  const rival = ranked[1];
+  if (rival && rival.score === best.score && rival.score >= threshold) return refused('ambiguous_target', evidence, confidence);
+  if (ranked.slice(1).some((candidate) => candidate.possibleScore >= threshold && candidate.missing.length)) {
+    return refused('insufficient_evidence', evidence, confidence);
+  }
+  if (rival && best.score - rival.score < margin) return refused('insufficient_margin', evidence, confidence);
+  return { status: 'proposed', candidateId: best.candidateId, locator: { ...target }, tier: 'proposed', confidence, evidence, evidenceVersion: 1 };
 }

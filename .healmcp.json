@@ -1,0 +1,10 @@
+{
+  "threshold": 0.85,
+  "margin": 0.15,
+  "includeHidden": true,
+  "workerTimeoutSeconds": 5,
+  "locatorTimeoutMs": 2000,
+  "auditLog": null,
+  "knowledgeBase": null,
+  "memoryTtlDays": 30
+}

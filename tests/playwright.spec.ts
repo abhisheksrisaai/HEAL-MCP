@@ -29,7 +29,7 @@ test('captures live evidence inside the chosen frame and verifies the intended p
   expect(report).toMatchObject({
     originalSelector: cart.oldSelector,
     repair: { status: 'proposed', locator: options.target },
-    verification: { status: 'matched_in_browser' },
+    verification: { status: 'action_ready' },
   });
   expect(report?.evidence.candidates).toEqual(expect.arrayContaining([
     expect.objectContaining({ scope: 'Sauce Labs Bike Light' }),
@@ -70,4 +70,71 @@ test('never marks a hidden target verified or touches a working original locator
     verification: { status: 'unverified', reason: 'locator_hidden' },
   });
   await expect(page.locator('#cart-badge')).toHaveText('0');
+});
+
+test('enumerates different interactive roles and testids in the selected scope', async ({ page, heal }) => {
+  await page.goto(inventory);
+  await page.locator(options.scopeSelector).first().evaluate((row) => {
+    const link = document.createElement('a');
+    link.href = '#details';
+    link.textContent = 'Details';
+    link.dataset.testid = 'details-link';
+    row.append(link);
+  });
+  const report = await heal.checkLocator(options);
+  expect(report?.evidence.candidates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ role: 'link', name: 'Details', testId: 'details-link' }),
+  ]));
+  expect(report?.verification).toMatchObject({ status: 'action_ready', tier: 'action_ready' });
+});
+
+test('reports matched_in_browser for a disabled or obscured target', async ({ page, heal }) => {
+  await page.goto(inventory);
+  const button = page.locator(options.scopeSelector).filter({ hasText: options.target.scope as string })
+    .getByRole('button', { name: 'Add to cart' });
+  await button.evaluate((node) => node.setAttribute('disabled', ''));
+  expect(await heal.checkLocator(options)).toMatchObject({
+    verification: { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'disabled' },
+  });
+  await button.evaluate((node) => {
+    node.removeAttribute('disabled');
+    const cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;inset:0;z-index:9999;background:transparent';
+    document.body.append(cover);
+  });
+  expect(await heal.checkLocator(options)).toMatchObject({
+    verification: { status: 'matched_in_browser', reason: 'obscured' },
+  });
+});
+
+test('verifies a stable testid after both label and scope text change', async ({ page, heal }) => {
+  await page.goto(inventory);
+  const row = page.locator('.inventory_item').first();
+  await row.locator('.item-name').evaluate((name) => { name.textContent = 'Travel Pack'; });
+  await row.getByRole('button').evaluate((button) => {
+    button.textContent = 'Add item';
+    button.setAttribute('data-testid', 'bag-action');
+  });
+  const report = await heal.checkLocator({
+    ...options, target: { ...options.target, testId: 'bag-action' },
+  });
+  expect(report).toMatchObject({
+    repair: { status: 'proposed' },
+    verification: { status: 'action_ready' },
+  });
+  expect(report?.evidence.candidates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ testId: 'bag-action', name: 'Add item', scope: 'Travel Pack' }),
+  ]));
+  await expect(page.locator('#cart-badge')).toHaveText('0');
+});
+
+test('uses a matching ancestor label in a target scope chain', async ({ page, heal }) => {
+  await page.goto(inventory);
+  const report = await heal.checkLocator({
+    ...options, target: { ...options.target, scope: ['Products', 'Sauce Labs Backpack'] },
+  });
+  expect(report).toMatchObject({
+    repair: { status: 'proposed' },
+    verification: { status: 'action_ready' },
+  });
 });

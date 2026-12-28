@@ -6,6 +6,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test benchmarks/score.test.mjs && playwright test",
     "benchmark": "node benchmarks/compare.mjs",
+    "benchmark:core": "node benchmarks/core.mjs",
     "test:baseline": "playwright test benchmarks/baseline.spec.ts"
   },
   "devDependencies": {

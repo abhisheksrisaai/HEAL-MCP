@@ -1,14 +1,17 @@
+import argparse
+import asyncio
+import hashlib
 import json
 import math
 import os
+import time
+import uuid
 from pathlib import Path
-from subprocess import CalledProcessError
 from typing import Literal
 
-import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Failure = Literal["locator_missing", "assertion_mismatch", "timing", "unknown"]
 WORKER = Path(__file__).with_name("worker.mjs")
@@ -16,54 +19,219 @@ DEFAULT_TIMEOUT_SECONDS = 5
 mcp = MCPServer("heal-mcp")
 
 
-class Target(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    role: str
-    name: str
-    scope: str
-
-
-class Candidate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str
+class Identity(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
     role: str | None = None
     name: str | None = None
-    scope: str | None = None
+    scope: str | list[str] | None = None
+    test_id: str | None = Field(default=None, alias="testId")
+    element_id: str | None = Field(default=None, alias="elementId")
+    tag: str | None = None
+    input_type: str | None = Field(default=None, alias="inputType")
+    placeholder: str | None = None
+
+
+class Candidate(Identity):
+    id: str
+    observed_absent: list[Literal["testId", "role", "name", "scope", "elementId", "tag", "inputType", "placeholder"]] | None = Field(
+        default=None, alias="observedAbsent",
+    )
 
 
 class DiagnosisEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     failure: Failure
-    known_target: Target | None = Field(default=None, alias="knownTarget")
+    known_target: Identity | None = Field(default=None, alias="knownTarget")
+    evidence_version: int | str | None = Field(default=None, alias="evidenceVersion")
+
+    @model_validator(mode="after")
+    def check_version(self):
+        if self.evidence_version is not None:
+            major = str(self.evidence_version).split(".", 1)[0]
+            if major != "1":
+                raise ValueError("Unsupported evidenceVersion major; expected 1.")
+        return self
 
 
 class RepairEvidence(DiagnosisEvidence):
     candidates: list[Candidate]
 
 
-async def run_worker(operation: str, evidence: DiagnosisEvidence) -> dict:
-    node = os.environ.get("HEAL_MCP_NODE", "node")
-    try:
-        timeout = float(os.environ.get("HEAL_MCP_WORKER_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
-    except ValueError as error:
-        raise ToolError("Worker timeout must be a positive, finite number of seconds.") from error
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ToolError("Worker timeout must be a positive, finite number of seconds.")
+class ProjectConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    threshold: float = 0.85
+    margin: float = 0.15
+    include_hidden: bool = Field(default=True, alias="includeHidden")
+    worker_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, alias="workerTimeoutSeconds")
+    locator_timeout_ms: float = Field(default=2000, alias="locatorTimeoutMs")
+    audit_log: str | None = Field(default=None, alias="auditLog")
+    knowledge_base: str | None = Field(default=None, alias="knowledgeBase")
+    memory_ttl_days: float = Field(default=30, alias="memoryTtlDays")
 
-    payload = json.dumps({
-        "operation": operation,
-        "evidence": evidence.model_dump(by_alias=True, exclude_none=True),
-    }).encode()
+    @field_validator("threshold", "margin")
+    @classmethod
+    def valid_score(cls, value):
+        if not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError("must be between 0 and 1")
+        return value
+
+    @field_validator("worker_timeout_seconds", "locator_timeout_ms")
+    @classmethod
+    def valid_timeout(cls, value):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("must be positive and finite")
+        return value
+
+    @field_validator("memory_ttl_days")
+    @classmethod
+    def valid_ttl(cls, value):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("must be positive and finite")
+        return value
+
+
+def load_config() -> ProjectConfig:
+    config_path = Path(os.environ.get("HEAL_MCP_CONFIG", ".healmcp.json"))
     try:
-        with anyio.fail_after(timeout):
-            result = await anyio.run_process([node, str(WORKER)], input=payload)
-    except TimeoutError as error:
-        raise ToolError("The repair worker timed out.") from error
-    except OSError as error:
-        raise ToolError("Could not launch Node.js. Install Node.js 22.18+ or set HEAL_MCP_NODE.") from error
-    except CalledProcessError as error:
-        raise ToolError("The repair worker failed. Check that Node.js 22.18+ is available.") from error
-    return json.loads(result.stdout)
+        raw = json.loads(config_path.read_text()) if config_path.exists() else {}
+        config = ProjectConfig.model_validate(raw)
+    except (OSError, ValueError) as error:
+        field = "config"
+        if hasattr(error, "errors"):
+            errors = error.errors()
+            if errors:
+                field = str(errors[0]["loc"][0]) if errors[0]["loc"] else field
+        raise ToolError(f"Invalid HEAL-MCP config field: {field}.") from error
+    timeout = os.environ.get("HEAL_MCP_WORKER_TIMEOUT_SECONDS")
+    if timeout is not None:
+        try:
+            config.worker_timeout_seconds = float(timeout)
+            if not math.isfinite(config.worker_timeout_seconds) or config.worker_timeout_seconds <= 0:
+                raise ValueError()
+        except ValueError as error:
+            raise ToolError("Invalid HEAL-MCP config field: workerTimeoutSeconds.") from error
+    return config
+
+
+class WorkerSession:
+    def __init__(self):
+        self.process: asyncio.subprocess.Process | None = None
+        self.lock = asyncio.Lock()
+
+    async def close(self):
+        if self.process:
+            if self.process.returncode is None:
+                try:
+                    self.process.kill()
+                except ProcessLookupError:
+                    pass
+            await self.process.wait()
+            self.process = None
+
+    async def call(self, operation: str, evidence: dict, timeout: float) -> dict:
+        async with self.lock:
+            try:
+                async with asyncio.timeout(timeout):
+                    if self.process is None or self.process.returncode is not None:
+                        await self.close()
+                        self.process = await asyncio.create_subprocess_exec(
+                            os.environ.get("HEAL_MCP_NODE", "node"), str(WORKER),
+                            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.DEVNULL,
+                        )
+                    request_id = uuid.uuid4().hex
+                    payload = json.dumps({"id": request_id, "operation": operation, "evidence": evidence})
+                    assert self.process.stdin and self.process.stdout
+                    self.process.stdin.write((payload + "\n").encode())
+                    await self.process.stdin.drain()
+                    line = await self.process.stdout.readline()
+                    if not line:
+                        raise ConnectionError("worker exited")
+                    reply = json.loads(line)
+                    if reply.get("id") != request_id:
+                        raise ConnectionError("worker response mismatch")
+                    if "error" in reply:
+                        raise ToolError(f"Repair worker error: {reply['error']}")
+                    return reply["result"]
+            except (TimeoutError, ConnectionError, BrokenPipeError, ConnectionResetError, json.JSONDecodeError) as error:
+                await self.close()
+                if isinstance(error, TimeoutError):
+                    raise ToolError("The repair worker timed out.") from error
+                raise ToolError("The repair worker failed; the next call will restart it.") from error
+            except OSError as error:
+                await self.close()
+                if isinstance(error, FileNotFoundError):
+                    raise ToolError("Could not launch Node.js. Install Node.js 22.18+ or set HEAL_MCP_NODE.") from error
+                raise ToolError("The repair worker failed; the next call will restart it.") from error
+
+
+worker = WorkerSession()
+
+
+def append_audit(config: ProjectConfig, event: dict) -> None:
+    path = os.environ.get("HEAL_MCP_AUDIT_LOG") or config.audit_log
+    if path:
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+def safe_identity(identity: dict) -> dict:
+    return {key: identity[key] for key in ("role", "name", "scope", "testId") if key in identity}
+
+
+def fingerprint(identity: dict) -> str:
+    encoded = json.dumps(safe_identity(identity), sort_keys=True, ensure_ascii=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def memory_path(config: ProjectConfig) -> Path | None:
+    value = os.environ.get("HEAL_MCP_KNOWLEDGE_BASE") or config.knowledge_base
+    return Path(value) if value else None
+
+
+def load_memory(config: ProjectConfig) -> list[dict]:
+    path = memory_path(config)
+    if path is None or not path.exists():
+        return []
+    try:
+        entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        for entry in entries:
+            if fingerprint(entry["locator"]) != entry["fingerprint"]:
+                raise ValueError("fingerprint mismatch")
+        return [entry for entry in entries if entry["expiresAt"] > time.time()]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ToolError("Invalid HEAL-MCP config field: knowledgeBase.") from error
+
+
+async def run_worker(operation: str, evidence: DiagnosisEvidence) -> dict:
+    config = load_config()
+    payload = evidence.model_dump(by_alias=True, exclude_none=True)
+    if operation == "propose_locator_repair":
+        payload["matchingConfig"] = {"threshold": config.threshold, "margin": config.margin}
+        if payload.get("knownTarget") is None and payload["failure"] == "locator_missing":
+            approved = {entry["fingerprint"]: entry for entry in load_memory(config)}
+            matched = [approved[fingerprint(candidate)] for candidate in payload["candidates"]
+                       if fingerprint(candidate) in approved]
+            if len(matched) == 1:
+                payload["knownTarget"] = matched[0]["locator"]
+    start = time.perf_counter()
+    result = await worker.call(operation, payload, config.worker_timeout_seconds)
+    if operation == "propose_locator_repair":
+        target = payload.get("knownTarget") or {}
+        safe_target = safe_identity(target)
+        selected = next((candidate for candidate in payload["candidates"]
+                         if candidate["id"] == result.get("candidateId")), None)
+        append_audit(config, {
+            "event": "proposal", "requestId": uuid.uuid4().hex, "target": safe_target,
+            "fingerprint": fingerprint(selected) if selected else None,
+            "approvedLocator": safe_identity(selected) if selected else None,
+            "status": result["status"], "reason": result.get("reason"), "tier": result["tier"],
+            "confidence": result["confidence"],
+            "latencyMs": round((time.perf_counter() - start) * 1000, 3),
+        })
+    return result
 
 
 @mcp.tool(structured_output=True)
@@ -78,8 +246,91 @@ async def propose_locator_repair(evidence: RepairEvidence) -> dict:
     return await run_worker("propose_locator_repair", evidence)
 
 
+def feedback(log_path: Path, request_id: str, verdict: str, kb_path: Path | None = None,
+             ttl_days: float = 30) -> dict:
+    records = [json.loads(line) for line in log_path.read_text().splitlines()]
+    if not any(record.get("event") == "proposal" and record.get("requestId") == request_id for record in records):
+        raise ValueError("Unknown request ID.")
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write(json.dumps({"event": "feedback", "requestId": request_id, "verdict": verdict}) + "\n")
+    if verdict == "accepted" and kb_path is not None:
+        proposal = next(record for record in records if record.get("event") == "proposal"
+                        and record.get("requestId") == request_id)
+        if proposal.get("status") == "proposed" and proposal.get("fingerprint") and proposal.get("approvedLocator"):
+            kb_path.parent.mkdir(parents=True, exist_ok=True)
+            with kb_path.open("a", encoding="utf-8") as kb:
+                kb.write(json.dumps({
+                    "fingerprint": proposal["fingerprint"], "locator": proposal["approvedLocator"],
+                    "expiresAt": time.time() + ttl_days * 86400,
+                }) + "\n")
+    records.append({"event": "feedback", "requestId": request_id, "verdict": verdict})
+    latest = {record["requestId"]: record["verdict"] for record in records if record.get("event") == "feedback"}
+    proposals = {record["requestId"]: record for record in records if record.get("event") == "proposal"}
+    accepted = sum(proposals[key]["status"] == "proposed" and value == "accepted" for key, value in latest.items())
+    rejected = sum(proposals[key]["status"] == "proposed" and value == "rejected" for key, value in latest.items())
+    missed = sum(proposals[key]["status"] == "refused" and value == "missed" for key, value in latest.items())
+    return {
+        "accepted": accepted, "rejected": rejected, "missed": missed,
+        "precision": accepted / (accepted + rejected) if accepted + rejected else None,
+        "recall": accepted / (accepted + missed) if accepted + missed else None,
+    }
+
+
+def init_project(directory: Path) -> list[str]:
+    directory.mkdir(parents=True, exist_ok=True)
+    snippets = {
+        ".healmcp.json": ProjectConfig().model_dump_json(by_alias=True, indent=2) + "\n",
+        "healmcp-setup/claude-code.json": json.dumps({"mcpServers": {"heal-mcp": {"command": "heal-mcp"}}}, indent=2) + "\n",
+        "healmcp-setup/cursor.json": json.dumps({"mcpServers": {"heal-mcp": {"command": "heal-mcp"}}}, indent=2) + "\n",
+        "healmcp-setup/vscode.json": json.dumps({"servers": {"heal-mcp": {"type": "stdio", "command": "heal-mcp"}}}, indent=2) + "\n",
+        "healmcp-setup/playwright.txt": (
+            "import { test } from '/absolute/path/to/HEAL-MCP/src/playwright';\n"
+            "// Replace the path with your HEAL-MCP source checkout.\n"
+            "// Use test instead of @playwright/test in the relevant spec.\n"
+        ),
+    }
+    created = []
+    for name, content in snippets.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8") as output:
+                output.write(content)
+            created.append(name)
+        except FileExistsError:
+            pass
+    return created
+
+
 def main() -> None:
-    mcp.run(transport="stdio")
+    parser = argparse.ArgumentParser(prog="heal-mcp")
+    sub = parser.add_subparsers(dest="command")
+    for name in ("diagnose", "propose"):
+        command = sub.add_parser(name)
+        command.add_argument("--evidence", required=True, type=Path)
+    initializer = sub.add_parser("init")
+    initializer.add_argument("--directory", type=Path, default=Path.cwd())
+    reviewer = sub.add_parser("feedback")
+    reviewer.add_argument("--log", required=True, type=Path)
+    reviewer.add_argument("--request-id", required=True)
+    reviewer.add_argument("--verdict", required=True, choices=("accepted", "rejected", "missed"))
+    reviewer.add_argument("--knowledge-base", type=Path)
+    args = parser.parse_args()
+    if args.command is None:
+        mcp.run(transport="stdio")
+    elif args.command in ("diagnose", "propose"):
+        raw = json.loads(args.evidence.read_text())
+        evidence = (DiagnosisEvidence if args.command == "diagnose" else RepairEvidence).model_validate(raw)
+        operation = "diagnose_failure" if args.command == "diagnose" else "propose_locator_repair"
+        print(json.dumps(asyncio.run(run_worker(operation, evidence)), ensure_ascii=False))
+    elif args.command == "init":
+        print(json.dumps({"created": init_project(args.directory)}))
+    elif args.command == "feedback":
+        config = load_config()
+        print(json.dumps(feedback(
+            args.log, args.request_id, args.verdict,
+            args.knowledge_base or memory_path(config), config.memory_ttl_days,
+        )))
 
 
 if __name__ == "__main__":

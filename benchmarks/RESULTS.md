@@ -1,5 +1,11 @@
 # Offline locator-repair comparison
 
+## Self-contained core lane (current source)
+
+`npm run benchmark:core` runs 16 offline Chromium cases using only this repository. The rerun produced 11 correct repairs, 3 correct refusals, 2 missed repairs, 0 false passes, and 0 replay failures. The added cases cover counted and Unicode labels, a test ID alone, a stable test ID across changed label and scope, an open shadow root, and an iframe root. The two misses are the original no-prior-identity and label-plus-scope-changed cases without approved memory or stable test ID. The command exits nonzero on any false pass.
+
+## Three-healer historical comparison
+
 Ten synthetic click cases per healer. Each proposed locator is run on the same fresh fixture in offline Chromium. A deliberately broad assertion checks that a click updated the counter. A separate oracle checks which action actually ran.
 
 | Healer | Correct repairs (7 possible) | Correct refusals (3 expected) | False passes | Missed repairs | Replay failures |

@@ -9,3 +9,5 @@ dist/
 .env
 .env.*
 .pypirc
+.healmcp-audit.jsonl
+.healmcp-memory.jsonl

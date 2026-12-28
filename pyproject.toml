@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heal-mcp"
-version = "0.1.0a1"
+version = "0.2.0"
 description = "Evidence-based Playwright locator repair over MCP"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["mcp", "playwright", "testing", "locator-repair"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Topic :: Software Development :: Testing",
 ]

@@ -41,7 +41,7 @@ test('a bike-light click passes the cart count but only the backpack is a repair
   });
   if (result.status !== 'proposed') throw new Error(`Unexpected refusal: ${result.reason}`);
 
-  const proposed = row(result.locator.scope).getByRole('button', {
+  const proposed = row(result.locator.scope as string).getByRole('button', {
     name: result.locator.name, exact: true,
   });
   await expect(proposed).toHaveCount(1);
