@@ -91,6 +91,7 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
   const refused = (reason: Refusal, evidence: CandidateEvidence[] = [], confidence = 0): RepairResult =>
     ({ status: 'refused', reason, tier: 'proposed', confidence, evidence, evidenceVersion: 1 });
   if (!diagnosis.eligible) return refused(diagnosis.reason);
+  if (new Set(candidates.map(item => item.id)).size !== candidates.length) return refused('ambiguous_target');
   const target = diagnosis.target;
   const fieldWeights = weights(target);
   let threshold = matchingConfig?.threshold ?? 0.85;

@@ -35,7 +35,15 @@ Phase 2 pushed at 4eefb55. Phase 3 gates passed with Python 17 → 21, Playwrigh
 
 ## Phase 4
 
-Items 22–27 pending.
+22. Implemented per-directory atlas and impact against scan preflight. Seeded DOM change verified. Attached selectors can still drift semantically.
+23–24. Implemented unnamed, duplicate and aria divergence findings, optional masked PNG and supporting region. Screenshot attachment tested on sanitized data only.
+25. Four driver recipes and shared validate command tested with sample payloads. No live third-party driver coverage.
+26. Published reproducible 54-case action oracle and category results. 25 correct clicks, 12 safe stops (6 refusals, 6 blocked actions), 17 misses and zero false passes. Open-shadow hit testing improved after the first run. Virtualized and responsive cases missed conservatively.
+27. Propose-only replay and feedback guide with two synthetic cart observations. One accepted and one missed, no field inference.
+
+Phase 3 pushed at 295f743. Phase 4 gates passed. Playwright 45 → 49, Python 21 → 23, scoring 2 → 2, no skipped tests. Typecheck, compilation and diff checks passed. Core remains 11/3/2/0. Duplicate candidate IDs and rejected codemod replays now fail closed.
+The observatory walkthrough (500 ms original timeout and 80 ms capture budget, raw milliseconds) measured class 500/199 ready, label 502/109 refused, surviving ID 501/163 ready, duplicate 501/118 refused, disabled 501/102 matched only, changed role 501/95 refused. These are different timeout policies.
+Installed 0.2.0 reference median/p95 0.682/0.929 ms, expanded pre-bump wheel 0.805/0.970 ms over 40 warm proposals each with HTTP proxies pointed at port 1. Node-only PATH, CLI parity, tool listing, diagnosis, proposal and timing refusal passed. Static checks found no fetch, HTTP request or socket client APIs in the engine, server or worker. No added runtime dependencies.
 
 ## Gates
 
@@ -43,7 +51,7 @@ Phase 1 rerun: typecheck and Python compilation clean; Playwright 37 -> 44, Pyth
 
 The checkout was clean and HEAD, origin/main, and v0.2.0 all resolved to 45666d1428ce36347cc4e3dc8400a97a032e885c before edits.
 
-The original 16-case benchmark was rerun: 11 correct repairs, 3 correct refusals, 2 missed repairs, zero false passes. The new 50+ case benchmark, fresh-wheel verification, offline proof, manual non-benchmark trial, and new latency measurements remain pending. Production history, field precision, and physical-device behavior remain unproven.
+The original 16-case benchmark was rerun: 11 correct repairs, 3 correct refusals, 2 missed repairs, zero false passes. Production history, field precision, and physical-device behavior remain unproven.
 
 ## Persistence contract
 

@@ -1,0 +1,326 @@
+[
+  {
+    "category": "class-rename",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "class-rename",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "class-rename",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "id-rename",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "id-rename",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "id-rename",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "text-edit",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "text-edit",
+    "seed": 2,
+    "outcome": "missed_repair",
+    "reason": "low_confidence"
+  },
+  {
+    "category": "text-edit",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "translation",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "translation",
+    "seed": 2,
+    "outcome": "missed_repair",
+    "reason": "low_confidence"
+  },
+  {
+    "category": "translation",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "role-change",
+    "seed": 1,
+    "outcome": "correct_refusal",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "role-change",
+    "seed": 2,
+    "outcome": "correct_refusal",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "role-change",
+    "seed": 3,
+    "outcome": "correct_refusal",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "scope-move",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "scope-move",
+    "seed": 2,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "scope-move",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "no_matching_target"
+  },
+  {
+    "category": "duplicates",
+    "seed": 1,
+    "outcome": "correct_refusal",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "duplicates",
+    "seed": 2,
+    "outcome": "correct_refusal",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "duplicates",
+    "seed": 3,
+    "outcome": "correct_refusal",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "disabled",
+    "seed": 1,
+    "outcome": "correct_refusal",
+    "reason": "matched_in_browser"
+  },
+  {
+    "category": "disabled",
+    "seed": 2,
+    "outcome": "correct_refusal",
+    "reason": "matched_in_browser"
+  },
+  {
+    "category": "disabled",
+    "seed": 3,
+    "outcome": "correct_refusal",
+    "reason": "matched_in_browser"
+  },
+  {
+    "category": "hidden",
+    "seed": 1,
+    "outcome": "correct_refusal",
+    "reason": "proposed"
+  },
+  {
+    "category": "hidden",
+    "seed": 2,
+    "outcome": "correct_refusal",
+    "reason": "proposed"
+  },
+  {
+    "category": "hidden",
+    "seed": 3,
+    "outcome": "correct_refusal",
+    "reason": "proposed"
+  },
+  {
+    "category": "counted",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "counted",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "counted",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "unicode",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "unicode",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "unicode",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-only",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-only",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-only",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-survivor",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-survivor",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "testid-survivor",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "shadow",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "shadow",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "shadow",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "iframe",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "matched_in_browser"
+  },
+  {
+    "category": "iframe",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "iframe",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "matched_in_browser"
+  },
+  {
+    "category": "virtualized",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "virtualized",
+    "seed": 2,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "virtualized",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "aria-divergence",
+    "seed": 1,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "aria-divergence",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "aria-divergence",
+    "seed": 3,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "responsive",
+    "seed": 1,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "responsive",
+    "seed": 2,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  },
+  {
+    "category": "responsive",
+    "seed": 3,
+    "outcome": "missed_repair",
+    "reason": "ambiguous_target"
+  }
+]

@@ -104,3 +104,9 @@ test('temporal history over HTTP is loaded automatically and refuses flapping lo
     await new Promise<void>((done, reject) => server.close((error) => error ? reject(error) : done()));
   }
 });
+
+test('duplicate foreign ids cannot redirect the selected identity', () => {
+  const result = proposeRepair({failure:'locator_missing',knownTarget:{testId:'go'},
+    candidates:[{id:'same',testId:'decoy'},{id:'same',testId:'go'}]});
+  expect(result).toMatchObject({status:'refused',reason:'ambiguous_target'});
+});

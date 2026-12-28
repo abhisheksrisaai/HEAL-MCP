@@ -61,8 +61,7 @@ def advance(task_id, config, approve=False):
         data = json.loads(local(job["inputs"][index]).read_text())
         if job["operation"] == "scan":
             return scan_reports(data)
-        report = data.get("report", data)
-        edit = apply_report(report, Path.cwd(), minimum_tier=config.apply_minimum_tier)
+        edit = apply_report(data, Path.cwd(), minimum_tier=config.apply_minimum_tier, review_memory=Path(config.review_memory))
         return {"changed": edit["changed"], "diffHash": hashlib.sha256(edit["diff"].encode()).hexdigest()}
     try:
         if approve:
@@ -70,7 +69,7 @@ def advance(task_id, config, approve=False):
                 raise ValueError("Preview changed")
             for path in job["inputs"]:
                 data = json.loads(local(path).read_text())
-                apply_report(data.get("report", data), Path.cwd(), False, config.apply_minimum_tier)
+                apply_report(data, Path.cwd(), False, config.apply_minimum_tier, Path(config.review_memory))
             return save(job, "completed")
         result = preview(job["done"])
         if "changed" in result and any(r["changed"] == result["changed"] for r in job["results"]):

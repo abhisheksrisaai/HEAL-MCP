@@ -25,6 +25,7 @@ type LocatorCheck = {
   stepName?: string;
   tier2?: boolean;
   virtualizedSelector?: string;
+  screenshot?: boolean;
   verifyEffect?: (locator: Locator) => Promise<boolean>;
 };
 type BrowserVerification =
@@ -184,7 +185,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   await sample();
   logOutcome('failed');
   let candidates: Candidate[] = [];
-  let captured: Awaited<ReturnType<typeof enumerate>> = { entries: [], limitations: [], traversal: { bounded: true, maxPasses: 0, deadlineReached: false } };
+  let captured: Awaited<ReturnType<typeof enumerate>> = { entries: [], findings: [], limitations: [], traversal: { bounded: true, maxPasses: 0, deadlineReached: false } };
   const scopes = root.locator(scopeSelector);
   if (failure === 'locator_missing') {
     const captureOptions = { ...config, ...options, testIdAttribute: config.testIdAttribute,
@@ -220,8 +221,9 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   }
   const preference = baseline ? preferredLocator(JSON.parse(readFileSync(
     resolve(fingerprintDirectory, digest(originalSelector) + '.json'), 'utf8')).history) : undefined;
+  let visualRegion: string | undefined;
   const verification = await verifyInBrowser();
-  return { originalSelector, preference, scopeSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
+  return { originalSelector, visualRegion, findings: captured.findings, preference, scopeSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
     captureTier: candidates.some((item) => item.captureTier === 2) ? 2 : 1,
     limitations: captured.limitations, traversal: captured.traversal };
 
@@ -257,6 +259,10 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
     if (!(await element.isVisible())) return { status: 'unverified', tier: 'proposed', reason: 'locator_hidden' };
+    visualRegion = await element.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return (rect.x < innerWidth / 2 ? 'left' : 'right') + (rect.y < innerHeight / 2 ? '-top' : '-bottom');
+    });
     if (!(await element.isEnabled())) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'disabled' };
     const first = await element.boundingBox();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -266,7 +272,14 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     }
     const unobscured = await element.evaluate((node) => {
       const bounds = node.getBoundingClientRect();
-      const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+      const x = bounds.left + bounds.width / 2;
+      const y = bounds.top + bounds.height / 2;
+      let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot && hit !== node) {
+        const nested = hit.shadowRoot.elementFromPoint(x, y);
+        if (!nested || nested === hit) break;
+        hit = nested;
+      }
       return hit === node || (hit !== null && node.contains(hit));
     });
     if (!unobscured) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
@@ -322,6 +335,19 @@ export const test = base.extend<{
           ...options, testName: options.testName ?? testInfo.titlePath.join(' / '),
         });
         if (report) {
+          if (options.screenshot && !('excluded' in report && report.excluded)) {
+            const root = options.root ?? page;
+            const candidate = report.repair.status === 'proposed' ? report.repair.candidateId : undefined;
+            const scope = report.evidence.candidates.find(c => c.id === candidate)?.scope;
+            const sections = root.locator(options.scopeSelector);
+            const region = typeof scope === 'string'
+              ? sections.filter({has:root.getByText(scope, {exact:true})}) : sections;
+            if (await region.count() === 1 && await region.isVisible()) {
+              const body = await region.screenshot({timeout:2000, animations:'disabled',
+                style:'* { color:transparent!important; text-shadow:none!important; background-image:none!important; -webkit-text-fill-color:transparent!important } img,svg,canvas,video,iframe,object {visibility:hidden!important}'});
+              await testInfo.attach('heal-scope', {body, contentType:'image/png'});
+            }
+          }
           const persisted = safeReport(report);
           await testInfo.attach('heal-mcp-locator-evidence', {
             body: JSON.stringify(persisted), contentType: 'application/json',

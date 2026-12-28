@@ -110,3 +110,16 @@ class ActionsTests(unittest.TestCase):
                 else:
                     self.assertTrue(result["negativeMemory"])
                     self.assertEqual(result["status"], "refused")
+
+    def test_rejected_report_cannot_be_replayed_as_an_edit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "test.ts"
+            file.write_text('page.locator("#old")')
+            proposal = "c" * 64
+            (root / (proposal + ".json")).write_text(json.dumps({"status":"pending","report":report()}))
+            memory = root / "memory"
+            review(root, proposal, "rejected", memory)
+            with self.assertRaisesRegex(ValueError,"Rejected"):
+                apply_report(report(), root, dry_run=False, review_memory=memory)
+            self.assertIn("#old", file.read_text())

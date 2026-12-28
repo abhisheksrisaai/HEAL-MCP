@@ -37,6 +37,8 @@ export async function contextOf(element: Locator, scopeLabelSelector: string) {
 
 export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier: 1 | 2) {
   const entries: { candidate: Candidate; locator: Locator }[] = [];
+  const findings: { type: string; candidateId: string }[] = [];
+  const names = new Map<string,string>();
   const limitations = [{ type: 'closed_shadow_unobservable', detail: 'Closed shadow roots cannot be inspected or excluded by this capture.' }];
   const seen = new Set<string>();
   const scrollContainers = options.virtualizedSelector ? await root.locator(options.virtualizedSelector).all() : [];
@@ -69,6 +71,16 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           const observationKey = nodeKey + digest(JSON.stringify(identity));
           if (seen.has(observationKey)) continue;
           seen.add(observationKey);
+          const candidateId = String(entries.length + 1);
+          const key = JSON.stringify([scopeName, role, name]);
+          if (!name) findings.push({type:'unnamed_control', candidateId});
+          else if (names.has(key)) findings.push({type:'duplicate_accessible_name', candidateId});
+          names.set(key, candidateId);
+          if (await element.evaluate(node => {
+            const label = node.getAttribute('aria-label')?.trim();
+            const text = node.textContent?.trim();
+            return Boolean(label && text && label !== text);
+          })) findings.push({type:'label_divergence', candidateId});
           entries.push({ locator: element, candidate: {
             ...identity, id: String(entries.length + 1), captureTier: tier,
             observedAbsent: testId === null ? ['testId'] : [],
@@ -90,5 +102,5 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
       }, positions[index]);
     }
   }
-  return { entries, limitations, traversal: { bounded: true, maxPasses: passes, deadlineReached: Date.now() >= deadline } };
+  return { entries, findings, limitations, traversal: { bounded: true, maxPasses: passes, deadlineReached: Date.now() >= deadline } };
 }

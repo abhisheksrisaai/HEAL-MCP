@@ -101,3 +101,31 @@ The 16-case lane includes shadow DOM, an iframe root, duplicate names, counted a
 - [Benchmark results](benchmarks/RESULTS.md) compare repair accuracy, refusals, and false passes on local fixtures.
 - [Contributing](CONTRIBUTING.md) covers the code layout, tests, and release workflow.
 - [Changelog](CHANGELOG.md) and [GitHub releases](https://github.com/abhisheksrisaai/HEAL-MCP/releases) track shipped changes.
+
+## Browser benchmark v2
+
+Run `HEAL_V2_OUTPUT=benchmarks/v2.json npm run benchmark:v2` and `python3 benchmarks/summarize.py benchmarks/v2.json` after installing Chromium and npm dependencies. Three deterministic label/order variants per category. Precision counts correct clicks among attempted actions. Recall uses fixable cases. Safe stops include six engine refusals and six blocked actions (hidden or disabled). Dashes indicate no denominator. These synthetic results do not predict field precision.
+
+| Category | Repairs | Safe stops | Misses | False passes | Precision | Recall | Miss rate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| aria-divergence | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| class-rename | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| counted | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| disabled | 0 | 3 | 0 | 0 | — | — | — |
+| duplicates | 0 | 3 | 0 | 0 | — | — | — |
+| hidden | 0 | 3 | 0 | 0 | — | — | — |
+| id-rename | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| iframe | 1 | 0 | 2 | 0 | 100.0% | 33.3% | 66.7% |
+| responsive | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| role-change | 0 | 3 | 0 | 0 | — | — | — |
+| scope-move | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| shadow | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| testid-only | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| testid-survivor | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| text-edit | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| translation | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| unicode | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| virtualized | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| Total | 25 | 12 | 17 | 0 | 100.0% | 59.5% | 40.5% |
+
+See the [reliability guide](docs/reliability.md), [review and scans](docs/actions.md), [MCP and reports](docs/platform.md), and [adapters and field evaluation](docs/adapters.md).

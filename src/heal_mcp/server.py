@@ -15,6 +15,7 @@ from mcp import types
 from mcp.shared.exceptions import NoBackChannelError
 from urllib.parse import urlparse, unquote
 from . import audit, tasks
+from .impact import impact
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .actions import apply_report, review, review_decisions, scan_reports
@@ -457,6 +458,10 @@ def main() -> None:
         command = sub.add_parser(name)
         command.add_argument("--log", type=Path, required=True)
         command.add_argument("--output", type=Path, required=True)
+    sub.add_parser("validate").add_argument("--evidence", type=Path, required=True)
+    comparison = sub.add_parser("impact")
+    comparison.add_argument("--baseline", type=Path, required=True)
+    comparison.add_argument("--current", type=Path, required=True)
     args = parser.parse_args()
     if args.command is None:
         global remote
@@ -469,6 +474,17 @@ def main() -> None:
             mcp.run(transport="streamable-http", host="127.0.0.1", port=args.port)
         else:
             mcp.run(transport="stdio")
+    elif args.command == "validate":
+        try:
+            data = json.loads(args.evidence.read_text())
+            capture = RepairEvidence.model_validate(data.get("evidence", data))
+            if len({item.id for item in capture.candidates}) != len(capture.candidates):
+                raise ValueError("Duplicate candidate")
+        except (AttributeError, ValueError):
+            parser.error("Invalid repair evidence or duplicate candidate id.")
+        print(json.dumps({"valid": True, "evidenceVersion": 1}))
+    elif args.command == "impact":
+        print(json.dumps(impact(args.baseline, json.loads(args.current.read_text()))))
     elif args.command == "approve-task":
         print(json.dumps(tasks.advance(args.id, load_config(), approve=True)))
     elif args.command == "report":
@@ -483,9 +499,9 @@ def main() -> None:
     elif args.command == "init":
         print(json.dumps({"created": init_project(args.directory)}))
     elif args.command == "apply":
-        config = load_config()
+        config = load_config(args.project.resolve())
         print(json.dumps(apply_report(json.loads(args.evidence.read_text()), args.project,
-                                     args.dry_run, config.apply_minimum_tier)))
+                                     args.dry_run, config.apply_minimum_tier, Path(config.review_memory))))
     elif args.command in ("approve", "reject"):
         config = load_config()
         print(json.dumps(review(Path(config.proposal_inbox), args.id,

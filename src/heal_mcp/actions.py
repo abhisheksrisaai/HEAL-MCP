@@ -1,3 +1,4 @@
+from __future__ import annotations
 """Local review and code-edit operations. No browser actions or network access."""
 import difflib
 import hashlib
@@ -40,7 +41,19 @@ def locator_expression(report: dict, receiver: str) -> str:
     )
 
 
-def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier: str = "matched_in_browser") -> dict:
+def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier: str = "matched_in_browser",
+                 review_memory: Path | None = None) -> dict:
+    if report.get("status") == "rejected":
+        raise ValueError("Rejected proposal.")
+    report = report.get("report", report)
+    if report.get("evidence", {}).get("failure", "locator_missing") != "locator_missing":
+        raise ValueError("Only missing locator reports can be applied.")
+    if review_memory:
+        decisions = review_decisions(review_memory)
+        for candidate in report.get("evidence", {}).get("candidates", []):
+            if candidate.get("id") == report.get("repair", {}).get("candidateId"):
+                if decisions.get(identity_key(candidate), {}).get("verdict") == "rejected":
+                    raise ValueError("Rejected proposal.")
     if minimum_tier not in TIERS:
         raise ValueError("Invalid required verification tier.")
     tier = report.get("verification", {}).get("tier") or report.get("verification", {}).get("status")
@@ -82,6 +95,8 @@ def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier
     diff = "".join(difflib.unified_diff(text.splitlines(True), updated.splitlines(True),
                                      fromfile=str(path.relative_to(root)), tofile=str(path.relative_to(root))))
     if not dry_run:
+        if path.is_symlink() or path.read_text() != text:
+            raise ValueError("File changed during preview.")
         path.write_text(updated)
     return {"dryRun": dry_run, "changed": str(path.relative_to(root)), "diff": diff}
 
