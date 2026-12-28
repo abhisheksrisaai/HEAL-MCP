@@ -23,9 +23,19 @@ This ledger describes source changes after v0.2.0. It is not a release announcem
 
 Phase 2 gates passed. Playwright 44 → 45, Python 11 → 17, scoring 2 → 2, no skips. Typecheck, compilation and whitespace checks passed. Core 11 repairs / 3 refusals / 2 misses / 0 false passes. Phase 1 checkpoint 21232ce verified on GitHub.
 
-## Phases 3–4
+## Phase 3
 
-Items 14–27 pending.
+14–15. Implemented structured response models, annotations, three resources and the user prompt.
+16. Implemented opt-in --batch durable scan/apply queues. Tested tasks/get and tasks/result, progress across process restart and separate CLI approval. Polling advances work. Concurrent pollers and atomic multi-file writes are unsupported.
+17–18. Interactive tie input is advisory only. Tested headless refusal and legacy bidirectional Roots. SDK auto-mode may lack a back-channel, so launch-directory fallback applies. Interactive choices are not independently UX tested.
+19. Loopback HTTP tools/list and proposal passed. Draft docs/server.json validated against 2025-12-11 official schema, not submitted.
+20–21. HMAC-linked local audit, export, dashboard and quarantine trends implemented. Tamper test passed and Chromium rendering inspected. Requires private key retention and one writer per file.
+
+Phase 2 pushed at 4eefb55. Phase 3 gates passed with Python 17 → 21, Playwright 45 → 45, scoring 2 → 2, no skips. Core 11/3/2/0, typecheck, compilation and whitespace checks clean. Initial tests exposed missing structured task handles, omitted null TTL and missing auto-mode Roots back-channel. Corrections verified on rerun.
+
+## Phase 4
+
+Items 22–27 pending.
 
 ## Gates
 

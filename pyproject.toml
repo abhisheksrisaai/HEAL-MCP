@@ -30,4 +30,4 @@ heal-mcp = "heal_mcp.server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-heal_mcp = ["*.ts", "*.mjs"]
+heal_mcp = ["*.ts", "*.mjs", "latest.json"]

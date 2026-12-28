@@ -1,0 +1,8 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.abhisheksrisaai/heal-mcp",
+  "description": "Local deterministic Playwright locator repair with evidence and conservative refusals.",
+  "repository": {"url": "https://github.com/abhisheksrisaai/HEAL-MCP", "source": "github"},
+  "version": "0.2.0",
+  "packages": [{"registryType": "pypi", "identifier": "heal-mcp", "version": "0.2.0", "transport": {"type":"stdio"}, "runtimeHint": "uvx"}]
+}

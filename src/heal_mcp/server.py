@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from mcp import types
+from mcp.shared.exceptions import NoBackChannelError
+from urllib.parse import urlparse, unquote
+from . import audit, tasks
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .actions import apply_report, review, review_decisions, scan_reports
@@ -123,8 +128,8 @@ class ProjectConfig(BaseModel):
         return value
 
 
-def load_config() -> ProjectConfig:
-    config_path = Path(os.environ.get("HEAL_MCP_CONFIG", ".healmcp.json"))
+def load_config(root=Path.cwd()) -> ProjectConfig:
+    config_path = root / Path(os.environ.get("HEAL_MCP_CONFIG", ".healmcp.json"))
     try:
         raw = json.loads(config_path.read_text()) if config_path.exists() else {}
         config = ProjectConfig.model_validate(raw)
@@ -143,6 +148,10 @@ def load_config() -> ProjectConfig:
                 raise ValueError()
         except ValueError as error:
             raise ToolError("Invalid HEAL-MCP config field: workerTimeoutSeconds.") from error
+    for field in ("audit_log", "knowledge_base", "review_memory", "proposal_inbox", "fingerprint_directory"):
+        value = getattr(config, field)
+        if value:
+            setattr(config, field, str(root / value))
     return config
 
 
@@ -204,10 +213,7 @@ worker = WorkerSession()
 def append_audit(config: ProjectConfig, event: dict) -> None:
     path = os.environ.get("HEAL_MCP_AUDIT_LOG") or config.audit_log
     if path:
-        destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("a", encoding="utf-8") as log:
-            log.write(json.dumps(event, ensure_ascii=False) + "\n")
+        audit.append(Path(path), event)
 
 
 def safe_identity(identity: dict) -> dict:
@@ -238,8 +244,8 @@ def load_memory(config: ProjectConfig) -> list[dict]:
         raise ToolError("Invalid HEAL-MCP config field: knowledgeBase.") from error
 
 
-async def run_worker(operation: str, evidence: DiagnosisEvidence) -> dict:
-    config = load_config()
+async def run_worker(operation: str, evidence: DiagnosisEvidence, root=Path.cwd()) -> dict:
+    config = load_config(root)
     payload = evidence.model_dump(by_alias=True, exclude_none=True)
     decisions = review_decisions(Path(config.review_memory)) if operation == "propose_locator_repair" else {}
     if operation == "propose_locator_repair":
@@ -275,25 +281,101 @@ async def run_worker(operation: str, evidence: DiagnosisEvidence) -> dict:
     return result
 
 
-@mcp.tool(structured_output=True)
-async def diagnose_failure(evidence: DiagnosisEvidence) -> dict:
+GUIDE = """Supply evidenceVersion 1, failure, knownTarget (testId or role/name/scope)
+and candidates with unique ids for proposals. Only locator_missing is repairable.
+Refuse timing, assertion failures, missing evidence, ties and weak matches.
+Never apply without explicit approval and live matched_in_browser or stronger verification."""
+
+
+@mcp.resource("heal://guide")
+def guide() -> str:
+    return GUIDE
+
+
+@mcp.resource("heal://benchmarks/latest", mime_type="application/json")
+def benchmarks() -> str:
+    return WORKER.with_name("latest.json").read_text()
+
+
+@mcp.resource("heal://config/schema", mime_type="application/json")
+def schema() -> str:
+    return json.dumps(ProjectConfig.model_json_schema())
+
+
+@mcp.prompt()
+def repair_locator_failure() -> str:
+    return "Diagnose the supplied failure, then propose only when eligible. " + GUIDE
+
+
+async def workspace(ctx):
+    if ctx.client_capabilities and ctx.client_capabilities.roots is not None and not remote:
+        try:
+            roots = await ctx.session.list_roots()
+        except NoBackChannelError:
+            return Path.cwd()
+        for root in roots.roots:
+            uri = urlparse(str(root.uri))
+            if uri.scheme == "file" and not uri.netloc:
+                path = Path(unquote(uri.path)).resolve()
+                if path.is_dir():
+                    return path
+    return Path.cwd()
+
+
+remote = False
+
+
+class DiagnosisOutput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    eligible: bool
+    failure: Failure
+    classification: str
+    retryRecommended: bool
+    evidenceVersion: Literal[1]
+
+
+class ProposalOutput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    status: Literal["proposed", "refused"]
+    confidence: float
+    tier: Literal["proposed"]
+    evidence: list[dict]
+    evidenceVersion: Literal[1]
+
+
+class Choice(BaseModel):
+    number: int
+
+
+@mcp.tool(structured_output=True, annotations=types.ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def diagnose_failure(evidence: DiagnosisEvidence, ctx: Context) -> DiagnosisOutput:
     """Check whether the supplied failure category and known target allow locator repair."""
-    return await run_worker("diagnose_failure", evidence)
+    return DiagnosisOutput.model_validate(await run_worker("diagnose_failure", evidence, await workspace(ctx)))
 
 
-@mcp.tool(structured_output=True)
-async def propose_locator_repair(evidence: RepairEvidence) -> dict:
-    """Propose a scoped locator from captured evidence, or return a reason to refuse."""
-    return await run_worker("propose_locator_repair", evidence)
+@mcp.tool(structured_output=True, annotations=types.ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def propose_locator_repair(evidence: RepairEvidence, ctx: Context) -> ProposalOutput:
+    """Propose only. An enabled local audit trail appends one event per request."""
+    result = await run_worker("propose_locator_repair", evidence, await workspace(ctx))
+    if (result.get("reason") in ("ambiguous_target", "insufficient_margin") and
+            ctx.client_capabilities and ctx.client_capabilities.elicitation is not None and
+            not os.getenv("CI") and os.getenv("HEAL_MCP_INTERACTIVE") == "1"):
+        tied = [i for i, item in enumerate(result["evidence"], 1)
+                if result["confidence"] - item["score"] <= 0.15]
+        answer = await ctx.elicit(f"Select candidate number from {tied} for manual review only.", Choice)
+        if answer.action == "accept" and answer.data.number in tied:
+            result["reviewChoice"] = evidence.candidates[answer.data.number - 1].id
+    return ProposalOutput.model_validate(result)
 
 
 def feedback(log_path: Path, request_id: str, verdict: str, kb_path: Path | None = None,
              ttl_days: float = 30) -> dict:
-    records = [json.loads(line) for line in log_path.read_text().splitlines()]
+    records = [row for row, _ in audit.records(log_path)]
     if not any(record.get("event") == "proposal" and record.get("requestId") == request_id for record in records):
         raise ValueError("Unknown request ID.")
-    with log_path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"event": "feedback", "requestId": request_id, "verdict": verdict}) + "\n")
+    audit.append(log_path, {"event": "feedback", "requestId": request_id, "verdict": verdict})
     if verdict == "accepted" and kb_path is not None:
         proposal = next(record for record in records if record.get("event") == "proposal"
                         and record.get("requestId") == request_id)
@@ -367,9 +449,32 @@ def main() -> None:
         command.add_argument("id")
     scanner = sub.add_parser("scan")
     scanner.add_argument("--capture", type=Path, required=True, help="Live fixture scan capture.")
+    parser.add_argument("--http", action="store_true")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--batch", action="store_true")
+    sub.add_parser("approve-task").add_argument("id")
+    for name in ("report", "export"):
+        command = sub.add_parser(name)
+        command.add_argument("--log", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command is None:
-        mcp.run(transport="stdio")
+        global remote
+        remote = args.http
+        if args.batch:
+            if remote:
+                parser.error("Local batch tasks require stdio.")
+            tasks.install(mcp, load_config)
+        if remote:
+            mcp.run(transport="streamable-http", host="127.0.0.1", port=args.port)
+        else:
+            mcp.run(transport="stdio")
+    elif args.command == "approve-task":
+        print(json.dumps(tasks.advance(args.id, load_config(), approve=True)))
+    elif args.command == "report":
+        args.output.write_text(audit.dashboard(args.log))
+    elif args.command == "export":
+        args.output.write_text("".join(json.dumps(pair) + "\n" for pair in audit.summarize(args.log)[2]))
     elif args.command in ("diagnose", "propose"):
         raw = json.loads(args.evidence.read_text())
         evidence = (DiagnosisEvidence if args.command == "diagnose" else RepairEvidence).model_validate(raw)

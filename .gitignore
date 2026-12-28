@@ -13,3 +13,5 @@ dist/
 .healmcp-memory.jsonl
 heal-proposals/
 .heal/reviews.jsonl
+.heal/tasks/
+*.jsonl.key

@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { audit } from './audit';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
@@ -120,9 +121,9 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const logOutcome = (outcome: 'passed' | 'failed') => {
     if (!config.auditLog) return;
     mkdirSync(dirname(config.auditLog), { recursive: true });
-    appendFileSync(config.auditLog, JSON.stringify({
+    audit(config.auditLog, {
       event: 'locator_check', locatorHash: digest(originalSelector), outcome, durationMs: Date.now() - started,
-    }) + '\n', { mode: 0o600 });
+    });
   };
   const sample = async () => {
     const count = await original.count();
