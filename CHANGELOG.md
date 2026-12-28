@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.3.0)
+
+- Record scoped fingerprints and compare page-wide assignments, with temporal refusals, optional whole-page fallback, bounded virtualization and explicit effect probes.
+- Review proposals in a local inbox, preview verified JS/TS edits and scan instrumented pages without replaying test actions.
+- Add typed MCP results, resources, a repair prompt, optional local batch tasks and a loopback HTTP transport.
+- Sign local audit entries, export reviewed outcomes and render an offline HTML dashboard.
+- Compare preflight captures against recorded fingerprints, flag accessibility issues and optionally attach masked scope screenshots.
+- Add driver recipes and validation, a synthetic shadow evaluation and a 54-case browser benchmark with 25 correct actions, 12 safe stops, 17 misses and zero false passes.
+- Keep stdio, evidence v1, CLI compatibility and the existing runtime dependencies. The Playwright fixture still requires a source checkout.
+
 ## [0.2.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.2.0)
 
 - Added deterministic normalized scoring, confidence and margin checks, optional stable attributes, and scope chains.

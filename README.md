@@ -93,6 +93,7 @@ Run `npm ci && npx playwright install chromium --only-shell && npm run benchmark
 |---|---:|---:|---:|---:|---:|
 | 0.1.0a1, historical comparison lane | 10 | 5 | 3 | 0 | 2 |
 | 0.2.0, core lane | 16 | 11 | 3 | 0 | 2 |
+| 0.3.0, core lane | 16 | 11 | 3 | 0 | 2 |
 
 The 16-case lane includes shadow DOM, an iframe root, duplicate names, counted and Unicode labels, test ID recovery, and changed label plus scope. The two misses remain a missing prior identity without approved memory and a simultaneous label and scope change without a stable test ID. These small local fixtures measure the listed cases, not production error rates.
 

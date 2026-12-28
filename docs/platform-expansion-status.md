@@ -1,6 +1,6 @@
 # Platform expansion: implementation ledger
 
-This ledger describes source changes after v0.2.0. It is not a release announcement. The version and changelog remain unchanged, and no release tag is authorized until every platform gate passes.
+This ledger describes source changes after v0.2.0. It is not a release announcement. Phase 4 checkpoint a04ff60 passed [Linux CI](https://github.com/abhisheksrisaai/HEAL-MCP/actions/runs/52365189022). The release candidate is 0.3.0. A tag requires clean artifact checks.
 
 ## Phase 1
 
@@ -56,3 +56,7 @@ The original 16-case benchmark was rerun: 11 correct repairs, 3 correct refusals
 ## Persistence contract
 
 The in-memory return value retains the original selector and captured attributes for compatibility. Persisted Playwright JSON attachments hash the original selector and omit element IDs, placeholder, input type, tag, and page URL. Fingerprint files store role/name/scope/testId plus structural metadata and hashes of other text. No demo evidence is used as a replacement for a missing fingerprint.
+
+## 0.3.0 artifact gate
+
+Both distributions passed strict Twine checks and separate clean Python 3.11 installs. The wheel metadata matched README.md. With only Node on PATH, dead HTTP proxies and 40 warm proposal calls per install, the wheel measured 0.729/0.989 ms median/p95 and the source install measured 0.728/0.956 ms. Listing, diagnosis, refusal, proposal and CLI parity passed for each. The tag workflow now triggers Trusted Publishing and attaches the same build to GitHub after upload. These are local checks, not proof of publication.

@@ -38,4 +38,4 @@ The baseline reuses local fixtures from [AutoHeal QA at `b551df0`](https://githu
 
 Use an empty output directory when checking a new release so the metadata check covers only the new files. Install the wheel in a fresh virtual environment and rerun the MCP client tests against that environment's installed command.
 
-For a new release, update the version in `pyproject.toml` and the changelog, then push the matching `v<version>` tag. In GitHub Actions, run **Publish to PyPI** for that tag. The workflow reruns CI and uses the `pypi` Trusted Publisher environment. Published files are immutable.
+For a new release, update the version in `pyproject.toml` and the changelog, then push the matching `v<version>` tag. The tag push triggers **Publish to PyPI**. Use manual dispatch for recovery only after confirming no files were published. The workflow reruns CI and uses the `pypi` Trusted Publisher environment. Published files are immutable.
