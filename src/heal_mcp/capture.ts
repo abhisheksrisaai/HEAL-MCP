@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { proposeRepair, type Identity, type RepairRequest } from './repair';
+import { normalize, proposeRepair, type Identity, type RepairRequest, type Candidate, type TreeContext } from './repair';
 
 export type TemporalSample = { elapsedMs: number; count: number; visible: boolean; enabled: boolean };
 export type Fingerprint = {
   evidenceVersion: 1; identity: Identity; recordedAt: string;
   visible: boolean; enabled: boolean; siblingIndex: number;
   visualRegion: string; attributeHashes: Record<string, string>;
+  context?: TreeContext;
 };
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -64,4 +65,58 @@ export function stableSignals(history: Fingerprint[]) {
     const present = values.filter((value) => value !== 'null');
     return { field, stability: present.length === history.length && new Set(present).size === 1 ? 1 : 0 };
   });
+}
+
+export function alignTrees(baselines: { locatorId: string; fingerprint: Fingerprint }[], candidates: Candidate[]) {
+  // Build a bipartite graph from semantic identity plus recorded tree context.
+  // Context can remove ambiguous edges; it never overrides identity conflicts.
+  const graph = baselines.map(({ locatorId, fingerprint }) => {
+    const original = proposeRepair({ failure: 'locator_missing', knownTarget: fingerprint.identity, candidates });
+    if (original.status === 'proposed' || !fingerprint.context) return { locatorId, repair: original };
+    const context = fingerprint.context;
+    const compatible = candidates.filter((candidate) => {
+      const current = candidate.context;
+      if (!current || !context.previous && !context.next) return false;
+      return (!context.previous || normalize(context.previous) === normalize(current.previous ?? '')) &&
+        (!context.next || normalize(context.next) === normalize(current.next ?? '')) &&
+        context.ancestors.every((label) => current.ancestors.some((item) => normalize(item) === normalize(label)));
+    });
+    return { locatorId, repair: proposeRepair({
+      failure: 'locator_missing', knownTarget: fingerprint.identity, candidates: compatible,
+    }) };
+  });
+  const ownership = new Map<string, string[]>();
+  for (const { locatorId, repair } of graph) if (repair.status === 'proposed') {
+    ownership.set(repair.candidateId, [...ownership.get(repair.candidateId) ?? [], locatorId]);
+  }
+  const conflicts = [...ownership].filter(([, owners]) => owners.length > 1)
+    .map(([candidateId, locatorIds]) => ({ candidateId, locatorIds }));
+  return { evidenceVersion: 1, proposals: graph, conflicts, applicable: conflicts.length === 0,
+    algorithm: 'semantic-context-bipartite' };
+}
+
+export function failureHistory(path: string | undefined, selector: string) {
+  if (!path || !existsSync(path)) return [];
+  const records = readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return records.filter((item) => item.event === 'locator_check' && item.locatorHash === digest(selector))
+    .slice(-20).map((item) => ({ outcome: item.outcome as 'passed' | 'failed', durationMs: item.durationMs as number }));
+}
+
+export function matchesPattern(value: string, pattern: string): boolean {
+  const escaped = pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  return new RegExp('^' + escaped + '$').test(value);
+}
+
+export function preferredLocator(history: Fingerprint[]) {
+  const current = history.at(-1);
+  if (!current) return { strategy: 'unavailable', warning: 'missing_history' };
+  const stable = new Set(stableSignals(history).filter((item) => item.stability === 1).map((item) => item.field));
+  if (stable.has('testId')) return { strategy: 'testId', identity: { testId: current.identity.testId } };
+  if (['role', 'name', 'scope'].every((field) => stable.has(field))) {
+    return { strategy: 'role_name_scope', identity: current.identity };
+  }
+  if (stable.has('name') && current.context?.previous && history.every((item) => item.context?.previous === current.context?.previous)) {
+    return { strategy: 'name_neighborhood', identity: current.identity, context: current.context, warning: 'requires_review' };
+  }
+  return { strategy: 'position', index: current.siblingIndex, warning: 'unstable_identity_do_not_apply' };
 }

@@ -4,21 +4,23 @@ This ledger describes source changes after v0.2.0. It is not a release announcem
 
 ## Phase 1
 
-1. Partial: passing-run fingerprint recording, bounded history, prior-identity recovery, enabled/visible state, structural position and viewport quadrant. Extra attribute text is hashed to honor the persisted-text restriction. Neighbor context and derived ancestor recording are pending.
-2. Partial: a deterministic page matcher returns independent per-locator proposals and explicitly reports shared-candidate conflicts. Global tree alignment and fixture integration are pending.
-3. Partial: deterministic field stability summaries are available. History-based generation and codemod integration are pending.
-4. Pending: whole-page capture fallback and higher tier-2 threshold.
-5. Partial: attachment observations at start, midpoint, and timeout; additive MCP temporal/history inputs; missing/timing/flaky/ambiguous diagnosis; temporal timing evidence cannot produce locator proposals. Bounding-box temporal history and automatic audit-history lookup are pending.
+1. Implemented: passing-run fingerprints include derived ancestor and neighbor context, bounded history, recorded-identity recovery, enabled/visible state, structural position and viewport region. Extra attribute text is hashed.
+2. Implemented: conservative semantic/context bipartite alignment over one capture, exposed as checkPage; shared-candidate conflicts block applicability. Unresolved graph components remain refused.
+3. Implemented for capture: stable-signal summaries and preferredLocator select stable test IDs, semantic scope, reviewed neighborhood, then warning-only position. Integration into Phase 2 output remains part of that phase.
+4. Implemented: opt-in page-wide fallback, captureTier=2, stricter threshold/margin enforced by fixture and engine.
+5. Implemented: initial/midpoint/final observations, automatic hashed locator history, MCP temporal/history inputs, missing/timing/flaky/ambiguous diagnosis; timing and flaky evidence cannot produce proposals. Temporal classification uses presence/visibility/enabled observations; action-ready separately checks bounding-box stability.
 6. Implemented: custom test-ID attribute in fixture capture and browser verification, validated in both configuration readers.
-7. Pending: bounded virtualization traversal, container paths, and typed closed-root limitations. Existing Playwright locators still pierce open roots.
-8. Pending: caller-controlled post-action effect verification.
-9. Partial: per-check aggressiveness presets, selector exclusions, and default exclusion of verify/wait steps. Test/describe/step exclusion patterns are pending.
+7. Implemented: bounded virtualization passes with scroll restoration, hashed frame/open-shadow container paths, typed closed_shadow_unobservable limitation. The traversal deadline limits extra passes; individual Playwright calls retain their own timeout.
+8. Implemented: explicit caller-owned action/effect callback; only a true probe produces effect_verified.
+9. Implemented: aggressiveness presets, wildcard selector/test-title-path/step exclusions, default verify/wait exclusions, per-check overrides.
 
 ## Phases 2–4
 
 Items 10–27 are pending. Existing v0.2.0 features are not counted as new platform implementations.
 
 ## Gates
+
+Phase 1 rerun: typecheck and Python compilation clean; Playwright 37 -> 44, Python 11 -> 11, scoring 2 -> 2, no skips. Core benchmark remains 11 repairs / 3 refusals / 2 misses / 0 false passes. No separate linter is configured. New gate coverage includes context graph conflicts, tier-2 capture and strictness, effect callback, custom test-ID verification, wildcard exclusions, recycled virtualization, and automatic temporal history over a local HTTP server.
 
 The checkout was clean and HEAD, origin/main, and v0.2.0 all resolved to 45666d1428ce36347cc4e3dc8400a97a032e885c before edits.
 

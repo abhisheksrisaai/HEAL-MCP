@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
-import { classify, digest, loadFingerprint, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
+import { alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
+import { contextOf, enumerate } from './browser-capture';
 
 type Root = Page | Frame;
 type Role = Parameters<Page['getByRole']>[0];
@@ -19,12 +20,18 @@ type LocatorCheck = {
   healMode?: 'conservative' | 'balanced' | 'aggressive';
   stepKind?: 'action' | 'verify' | 'wait';
   allowObservationHealing?: boolean;
+  testName?: string;
+  stepName?: string;
+  tier2?: boolean;
+  virtualizedSelector?: string;
+  verifyEffect?: (locator: Locator) => Promise<boolean>;
 };
 type BrowserVerification =
   | { status: 'not_proposed'; tier: 'proposed' }
   | { status: 'unverified'; tier: 'proposed'; reason: 'scope_not_unique' | 'locator_not_unique' | 'locator_hidden' }
   | { status: 'matched_in_browser'; tier: 'matched_in_browser'; reason: 'disabled' | 'unstable' | 'obscured' }
   | { status: 'action_ready'; tier: 'action_ready' };
+type EffectVerification = BrowserVerification | { status: 'effect_verified'; tier: 'effect_verified' };
 
 const interactive = 'button,input,select,textarea,a[href],[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="combobox"],[role="switch"]';
 
@@ -43,10 +50,22 @@ function fixtureConfig() {
     fingerprintDirectory: raw.fingerprintDirectory ?? '.heal/fingerprints',
     healMode: raw.healMode ?? 'balanced',
     noHealSelectors: raw.noHealSelectors ?? [],
+    noHealTests: raw.noHealTests ?? [], noHealSteps: raw.noHealSteps ?? [],
+    tier2Threshold: raw.tier2Threshold ?? 0.98, tier2Margin: raw.tier2Margin ?? 0.25,
+    scrollSteps: raw.scrollSteps ?? 5, scrollTimeoutMs: raw.scrollTimeoutMs ?? 500,
+    auditLog: process.env.HEAL_MCP_AUDIT_LOG ?? raw.auditLog,
   };
-  for (const field of ['threshold', 'margin'] as const) {
+  for (const field of ['threshold', 'margin', 'tier2Threshold', 'tier2Margin'] as const) {
     if (typeof config[field] !== 'number' || !Number.isFinite(config[field]) || config[field] < 0 || config[field] > 1) {
       throw new RangeError(`Invalid HEAL-MCP config field: ${field}.`);
+    }
+  }
+  for (const field of ['scrollSteps', 'scrollTimeoutMs'] as const) {
+    if (!Number.isInteger(config[field]) || config[field] < 1) throw new TypeError(`Invalid HEAL-MCP config field: ${field}.`);
+  }
+  for (const field of ['noHealTests', 'noHealSteps'] as const) {
+    if (!Array.isArray(config[field]) || !config[field].every((item: unknown) => typeof item === 'string')) {
+      throw new TypeError(`Invalid HEAL-MCP config field: ${field}.`);
     }
   }
   if (typeof config.includeHidden !== 'boolean') throw new TypeError('Invalid HEAL-MCP config field: includeHidden.');
@@ -80,7 +99,9 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     throw new RangeError('Locator check timeout must be a positive number of milliseconds.');
   }
   const original = root.locator(originalSelector);
-  if (config.noHealSelectors.includes(originalSelector) ||
+  if (config.noHealSelectors.some((pattern: string) => matchesPattern(originalSelector, pattern)) ||
+    config.noHealTests.some((pattern: string) => matchesPattern(options.testName ?? '', pattern)) ||
+    config.noHealSteps.some((pattern: string) => matchesPattern(options.stepName ?? '', pattern)) ||
     ((options.stepKind === 'verify' || options.stepKind === 'wait') && !options.allowObservationHealing)) {
     return {
       originalSelector, evidenceVersion: 1,
@@ -88,9 +109,19 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       repair: proposeRepair({ failure: 'unknown', candidates: [] }),
       verification: { status: 'not_proposed', tier: 'proposed' } as BrowserVerification,
       classification: 'unsupported', retryRecommended: false, excluded: true,
+      temporal: [] as TemporalSample[], limitations: [] as { type: string; detail: string }[],
+      traversal: { bounded: true, maxPasses: 0, deadlineReached: false }, captureTier: 1,
     };
   }
   const temporal: TemporalSample[] = [];
+  const history = failureHistory(config.auditLog, originalSelector);
+  const logOutcome = (outcome: 'passed' | 'failed') => {
+    if (!config.auditLog) return;
+    mkdirSync(dirname(config.auditLog), { recursive: true });
+    appendFileSync(config.auditLog, JSON.stringify({
+      event: 'locator_check', locatorHash: digest(originalSelector), outcome, durationMs: Date.now() - started,
+    }) + '\n', { mode: 0o600 });
+  };
   const sample = async () => {
     const count = await original.count();
     temporal.push({
@@ -115,6 +146,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       }
       if (options.record) {
         const accessible = accessibleIdentity(await original.ariaSnapshot());
+        const context = await contextOf(original, scopeLabelSelector);
         const testId = await original.getAttribute(config.testIdAttribute);
         const bounds = await original.boundingBox();
         const viewport = await original.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -125,7 +157,8 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
         }));
         saveFingerprint(fingerprintDirectory, originalSelector, {
           evidenceVersion: 1, identity: {
-            role: accessible.role, name: accessible.name, scope: options.target.scope,
+            role: accessible.role, name: accessible.name,
+            scope: context.ancestors.length ? context.ancestors : options.target.scope,
             ...(testId ? { testId } : {}),
           },
           recordedAt: new Date().toISOString(), visible: await original.isVisible(),
@@ -133,8 +166,10 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
           siblingIndex: await original.evaluate((node) => [...node.parentElement!.children].indexOf(node)),
           visualRegion: bounds ? (bounds.x < viewport.width / 2 ? 'left' : 'right') + (bounds.y < viewport.height / 2 ? '-top' : '-bottom') : 'unknown',
           attributeHashes: Object.fromEntries(Object.entries(attributes).map(([key, value]) => [key, digest(value)])),
+          context,
         });
       }
+      logOutcome('passed');
       return null;
     } catch (error) {
       if (String(error).includes('strict mode violation')) failure = 'unknown';
@@ -144,42 +179,37 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     }
   }
   await sample();
-  const candidates: Candidate[] = [];
+  logOutcome('failed');
+  let candidates: Candidate[] = [];
+  let captured: Awaited<ReturnType<typeof enumerate>> = { entries: [], limitations: [], traversal: { bounded: true, maxPasses: 0, deadlineReached: false } };
   const scopes = root.locator(scopeSelector);
   if (failure === 'locator_missing') {
-    for (const scope of await scopes.all()) {
-      const labels = await scope.locator(scopeLabelSelector).allTextContents();
-      const scopeName = labels.length === 1 ? labels[0].trim() : undefined;
-      for (const element of await scope.locator(interactive).all()) {
-        if ((options.includeHidden ?? config.includeHidden) === false && !(await element.isVisible())) continue;
-        const identity = accessibleIdentity(await element.ariaSnapshot());
-        identity.name ??= (await element.getAttribute('aria-label')) ?? (await element.textContent())?.trim() ?? undefined;
-        identity.role ??= await element.evaluate((node) => node.localName === 'button' ? 'button' : node.getAttribute('role') ?? undefined);
-        const testId = await element.getAttribute(config.testIdAttribute);
-        candidates.push({
-          id: String(candidates.length + 1), scope: scopeName, ...identity,
-          testId: testId ?? undefined,
-          observedAbsent: testId === null ? ['testId'] : [],
-          elementId: (await element.getAttribute('id')) ?? undefined,
-          tag: await element.evaluate((node) => node.localName),
-          inputType: (await element.getAttribute('type')) ?? undefined,
-          placeholder: (await element.getAttribute('placeholder')) ?? undefined,
-        });
-      }
+    const captureOptions = { ...config, ...options, testIdAttribute: config.testIdAttribute,
+      includeHidden: options.includeHidden ?? config.includeHidden };
+    captured = await enumerate(root, captureOptions, 1);
+    candidates = captured.entries.map((entry) => entry.candidate);
+    if (options.tier2 && proposeRepair({ failure, knownTarget: target, candidates }).status === 'refused') {
+      captured = await enumerate(root, captureOptions, 2);
+      candidates = captured.entries.map((entry) => entry.candidate);
     }
   }
-  const classification = classify(failure, temporal);
+  const classification = classify(failure, temporal, history);
   if (classification.classification === 'timing' || classification.classification === 'flaky_suspect') failure = 'timing';
-  const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1 };
+  const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history };
   const mode = options.healMode ?? config.healMode;
   const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
   const repair = proposeRepair({
-    ...evidence, matchingConfig: presets[mode as keyof typeof presets],
+    ...evidence, matchingConfig: candidates.some((item) => item.captureTier === 2)
+      ? { threshold: Math.max(config.tier2Threshold, presets[mode as keyof typeof presets].threshold),
+          margin: Math.max(config.tier2Margin, presets[mode as keyof typeof presets].margin) }
+      : presets[mode as keyof typeof presets],
   });
   const verification = await verifyInBrowser();
-  return { originalSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification };
+  return { originalSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
+    captureTier: candidates.some((item) => item.captureTier === 2) ? 2 : 1,
+    limitations: captured.limitations, traversal: captured.traversal };
 
-  async function verifyInBrowser(): Promise<BrowserVerification> {
+  async function verifyInBrowser(): Promise<EffectVerification> {
     if (repair.status !== 'proposed') return { status: 'not_proposed', tier: 'proposed' };
     const chosen = candidates.find((candidate) => candidate.id === repair.candidateId);
     if (!chosen) return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
@@ -195,8 +225,8 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
         matchingScopes.push(scope);
       }
     }
-    if (matchingScopes.length !== 1) return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
-    const scope = matchingScopes[0];
+    if (chosen.captureTier !== 2 && matchingScopes.length !== 1) return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
+    const scope = chosen.captureTier === 2 ? root.locator('body') : matchingScopes[0];
     const byTestId = (base: Root | Locator, value: string) =>
       base.locator('[' + config.testIdAttribute + '=' + JSON.stringify(value) + ']');
     const element = chosen.testId
@@ -224,18 +254,40 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       return hit === node || (hit !== null && node.contains(hit));
     });
     if (!unobscured) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
+    // The opt-in callback owns the action and its effect assertion. HEAL-MCP never clicks.
+    if (options.verifyEffect && await options.verifyEffect(element)) return { status: 'effect_verified', tier: 'effect_verified' };
     return { status: 'action_ready', tier: 'action_ready' };
   }
 }
 
 export type LocatorFailureReport = NonNullable<Awaited<ReturnType<typeof inspectFailure>>>;
 export const test = base.extend<{
-  heal: { checkLocator: (options: LocatorCheck) => Promise<LocatorFailureReport | null> };
+  heal: {
+    checkLocator: (options: LocatorCheck) => Promise<LocatorFailureReport | null>;
+    checkPage: (options: LocatorCheck[]) => Promise<ReturnType<typeof alignTrees>>;
+  };
 }>({
   heal: async ({ page }, use, testInfo) => {
     await use({
+      async checkPage(options) {
+        if (!options.length) return alignTrees([], []);
+        const first = options[0];
+        const config = fixtureConfig();
+        const root = first.root ?? page;
+        if (options.some((item) => (item.root ?? page) !== root)) throw new Error('checkPage requires one root.');
+        const captured = await enumerate(root, { ...config, ...first,
+          testIdAttribute: config.testIdAttribute, includeHidden: first.includeHidden ?? config.includeHidden }, 1);
+        const baselines = options.map((item) => {
+          const fingerprint = loadFingerprint(item.fingerprintDirectory ?? config.fingerprintDirectory, item.originalSelector);
+          if (!fingerprint) throw new Error('Missing recorded page fingerprint.');
+          return { locatorId: digest(item.originalSelector), fingerprint };
+        });
+        return alignTrees(baselines, captured.entries.map((entry) => entry.candidate));
+      },
       async checkLocator(options) {
-        const report = await inspectFailure(options.root ?? page, options);
+        const report = await inspectFailure(options.root ?? page, {
+          ...options, testName: options.testName ?? testInfo.titlePath.join(' / '),
+        });
         if (report) {
           await testInfo.attach('heal-mcp-locator-evidence', {
             body: JSON.stringify({

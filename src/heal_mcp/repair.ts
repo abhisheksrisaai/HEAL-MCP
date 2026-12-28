@@ -1,7 +1,8 @@
 const fields = ['testId', 'role', 'name', 'scope', 'elementId', 'tag', 'inputType', 'placeholder'] as const;
 type Field = typeof fields[number];
 export type Identity = Partial<Record<Exclude<Field, 'scope'>, string>> & { scope?: string | string[] };
-export type Candidate = Identity & { id: string; observedAbsent?: Field[] };
+export type TreeContext = { ancestors: string[]; container: string[]; siblingIndex: number; previous?: string; next?: string };
+export type Candidate = Identity & { id: string; observedAbsent?: Field[]; captureTier?: 1 | 2; context?: TreeContext };
 export type MatchingConfig = { threshold?: number; margin?: number };
 export type RepairRequest = {
   failure: 'locator_missing' | 'assertion_mismatch' | 'timing' | 'unknown';
@@ -92,8 +93,8 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
   if (!diagnosis.eligible) return refused(diagnosis.reason);
   const target = diagnosis.target;
   const fieldWeights = weights(target);
-  const threshold = matchingConfig?.threshold ?? 0.85;
-  const margin = matchingConfig?.margin ?? 0.15;
+  let threshold = matchingConfig?.threshold ?? 0.85;
+  let margin = matchingConfig?.margin ?? 0.15;
   if (![threshold, margin].every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) {
     throw new RangeError('Matching threshold and margin must be between 0 and 1.');
   }
@@ -131,6 +132,10 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
   const ranked = [...evidence].sort((a, b) => b.score - a.score);
   const best = ranked[0];
   if (!best) return refused('no_matching_target', evidence);
+  if (candidates.find((item) => item.id === best.candidateId)?.captureTier === 2) {
+    threshold = Math.max(threshold, 0.98);
+    margin = Math.max(margin, 0.25);
+  }
   const confidence = best.score;
   if (best.missing.length && best.possibleScore >= threshold && best.score < threshold) {
     return refused('insufficient_evidence', evidence, confidence);

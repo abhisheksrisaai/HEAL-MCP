@@ -33,6 +33,8 @@ class Identity(BaseModel):
 
 class Candidate(Identity):
     id: str
+    captureTier: Literal[1, 2] | None = None
+    context: dict | None = None
     observed_absent: list[Literal["testId", "role", "name", "scope", "elementId", "tag", "inputType", "placeholder"]] | None = Field(
         default=None, alias="observedAbsent",
     )
@@ -87,6 +89,12 @@ class ProjectConfig(BaseModel):
     fingerprint_directory: str = Field(default=".heal/fingerprints", alias="fingerprintDirectory")
     heal_mode: Literal["conservative", "balanced", "aggressive"] = Field(default="balanced", alias="healMode")
     no_heal_selectors: list[str] = Field(default_factory=list, alias="noHealSelectors")
+    no_heal_tests: list[str] = Field(default_factory=list, alias="noHealTests")
+    no_heal_steps: list[str] = Field(default_factory=list, alias="noHealSteps")
+    tier2_threshold: float = Field(default=0.98, alias="tier2Threshold", ge=0.98, le=1)
+    tier2_margin: float = Field(default=0.25, alias="tier2Margin", ge=0.25, le=1)
+    scroll_steps: int = Field(default=5, alias="scrollSteps", ge=1, le=100)
+    scroll_timeout_ms: int = Field(default=500, alias="scrollTimeoutMs", ge=1)
 
     @field_validator("threshold", "margin")
     @classmethod
