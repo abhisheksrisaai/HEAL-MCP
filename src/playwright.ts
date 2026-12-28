@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
+import { classify, digest, loadFingerprint, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
 
 type Root = Page | Frame;
 type Role = Parameters<Page['getByRole']>[0];
@@ -13,6 +14,11 @@ type LocatorCheck = {
   scopeLabelSelector: string;
   timeout?: number;
   includeHidden?: boolean;
+  record?: boolean;
+  fingerprintDirectory?: string;
+  healMode?: 'conservative' | 'balanced' | 'aggressive';
+  stepKind?: 'action' | 'verify' | 'wait';
+  allowObservationHealing?: boolean;
 };
 type BrowserVerification =
   | { status: 'not_proposed'; tier: 'proposed' }
@@ -33,6 +39,10 @@ function fixtureConfig() {
   const config = {
     threshold: raw.threshold ?? 0.85, margin: raw.margin ?? 0.15,
     includeHidden: raw.includeHidden ?? true, locatorTimeoutMs: raw.locatorTimeoutMs ?? 2000,
+    testIdAttribute: raw.testIdAttribute ?? 'data-testid',
+    fingerprintDirectory: raw.fingerprintDirectory ?? '.heal/fingerprints',
+    healMode: raw.healMode ?? 'balanced',
+    noHealSelectors: raw.noHealSelectors ?? [],
   };
   for (const field of ['threshold', 'margin'] as const) {
     if (typeof config[field] !== 'number' || !Number.isFinite(config[field]) || config[field] < 0 || config[field] > 1) {
@@ -40,6 +50,13 @@ function fixtureConfig() {
     }
   }
   if (typeof config.includeHidden !== 'boolean') throw new TypeError('Invalid HEAL-MCP config field: includeHidden.');
+  if (typeof config.testIdAttribute !== 'string' || !/^[a-zA-Z_][\w-]*$/.test(config.testIdAttribute)) {
+    throw new TypeError('Invalid HEAL-MCP config field: testIdAttribute.');
+  }
+  if (!['conservative', 'balanced', 'aggressive'].includes(config.healMode)) throw new TypeError('Invalid HEAL-MCP config field: healMode.');
+  if (!Array.isArray(config.noHealSelectors) || !config.noHealSelectors.every((item: unknown) => typeof item === 'string')) {
+    throw new TypeError('Invalid HEAL-MCP config field: noHealSelectors.');
+  }
   if (typeof config.locatorTimeoutMs !== 'number' || !Number.isFinite(config.locatorTimeoutMs) || config.locatorTimeoutMs <= 0) {
     throw new RangeError('Invalid HEAL-MCP config field: locatorTimeoutMs.');
   }
@@ -53,19 +70,71 @@ function accessibleIdentity(snapshot: string): { role?: string; name?: string } 
 }
 
 async function inspectFailure(root: Root, options: LocatorCheck) {
-  const { target, scopeSelector, scopeLabelSelector, originalSelector } = options;
+  const { scopeSelector, scopeLabelSelector, originalSelector } = options;
   const config = fixtureConfig();
+  const fingerprintDirectory = options.fingerprintDirectory ?? config.fingerprintDirectory;
+  const baseline = options.record ? undefined : loadFingerprint(fingerprintDirectory, originalSelector);
+  const target = baseline?.identity ?? options.target;
   const timeout = options.timeout ?? config.locatorTimeoutMs;
   if (!Number.isFinite(timeout) || timeout <= 0) {
     throw new RangeError('Locator check timeout must be a positive number of milliseconds.');
   }
   const original = root.locator(originalSelector);
+  if (config.noHealSelectors.includes(originalSelector) ||
+    ((options.stepKind === 'verify' || options.stepKind === 'wait') && !options.allowObservationHealing)) {
+    return {
+      originalSelector, evidenceVersion: 1,
+      evidence: { failure: 'unknown', knownTarget: target, candidates: [], evidenceVersion: 1 } as RepairRequest,
+      repair: proposeRepair({ failure: 'unknown', candidates: [] }),
+      verification: { status: 'not_proposed', tier: 'proposed' } as BrowserVerification,
+      classification: 'unsupported', retryRecommended: false, excluded: true,
+    };
+  }
+  const temporal: TemporalSample[] = [];
+  const sample = async () => {
+    const count = await original.count();
+    temporal.push({
+      elapsedMs: Date.now() - started, count,
+      visible: count === 1 && await original.isVisible(),
+      enabled: count === 1 && await original.isEnabled(),
+    });
+  };
+  const started = Date.now();
+  await sample();
   let failure: RepairRequest['failure'];
   if (await original.count() > 1) {
     failure = 'unknown';
   } else {
     try {
-      await original.waitFor({ state: 'attached', timeout });
+      try {
+        await original.waitFor({ state: 'attached', timeout: timeout / 2 });
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+        await sample();
+        await original.waitFor({ state: 'attached', timeout: Math.max(1, timeout - (Date.now() - started)) });
+      }
+      if (options.record) {
+        const accessible = accessibleIdentity(await original.ariaSnapshot());
+        const testId = await original.getAttribute(config.testIdAttribute);
+        const bounds = await original.boundingBox();
+        const viewport = await original.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        const attributes = await original.evaluate((node) => ({
+          elementId: node.id, tag: node.localName,
+          inputType: node.getAttribute('type') ?? '', placeholder: node.getAttribute('placeholder') ?? '',
+          ariaLabel: node.getAttribute('aria-label') ?? '', visibleText: node.textContent ?? '',
+        }));
+        saveFingerprint(fingerprintDirectory, originalSelector, {
+          evidenceVersion: 1, identity: {
+            role: accessible.role, name: accessible.name, scope: options.target.scope,
+            ...(testId ? { testId } : {}),
+          },
+          recordedAt: new Date().toISOString(), visible: await original.isVisible(),
+          enabled: await original.isEnabled(),
+          siblingIndex: await original.evaluate((node) => [...node.parentElement!.children].indexOf(node)),
+          visualRegion: bounds ? (bounds.x < viewport.width / 2 ? 'left' : 'right') + (bounds.y < viewport.height / 2 ? '-top' : '-bottom') : 'unknown',
+          attributeHashes: Object.fromEntries(Object.entries(attributes).map(([key, value]) => [key, digest(value)])),
+        });
+      }
       return null;
     } catch (error) {
       if (String(error).includes('strict mode violation')) failure = 'unknown';
@@ -74,6 +143,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       } else throw error;
     }
   }
+  await sample();
   const candidates: Candidate[] = [];
   const scopes = root.locator(scopeSelector);
   if (failure === 'locator_missing') {
@@ -85,7 +155,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
         const identity = accessibleIdentity(await element.ariaSnapshot());
         identity.name ??= (await element.getAttribute('aria-label')) ?? (await element.textContent())?.trim() ?? undefined;
         identity.role ??= await element.evaluate((node) => node.localName === 'button' ? 'button' : node.getAttribute('role') ?? undefined);
-        const testId = await element.getAttribute('data-testid');
+        const testId = await element.getAttribute(config.testIdAttribute);
         candidates.push({
           id: String(candidates.length + 1), scope: scopeName, ...identity,
           testId: testId ?? undefined,
@@ -98,12 +168,16 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       }
     }
   }
+  const classification = classify(failure, temporal);
+  if (classification.classification === 'timing' || classification.classification === 'flaky_suspect') failure = 'timing';
   const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1 };
+  const mode = options.healMode ?? config.healMode;
+  const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
   const repair = proposeRepair({
-    ...evidence, matchingConfig: { threshold: config.threshold, margin: config.margin },
+    ...evidence, matchingConfig: presets[mode as keyof typeof presets],
   });
   const verification = await verifyInBrowser();
-  return { originalSelector, documentUrl: root.url(), evidenceVersion: 1, evidence, repair, verification };
+  return { originalSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification };
 
   async function verifyInBrowser(): Promise<BrowserVerification> {
     if (repair.status !== 'proposed') return { status: 'not_proposed', tier: 'proposed' };
@@ -123,12 +197,14 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     }
     if (matchingScopes.length !== 1) return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
     const scope = matchingScopes[0];
+    const byTestId = (base: Root | Locator, value: string) =>
+      base.locator('[' + config.testIdAttribute + '=' + JSON.stringify(value) + ']');
     const element = chosen.testId
-      ? scope.getByTestId(chosen.testId)
+      ? byTestId(scope, chosen.testId)
       : chosen.role && chosen.name !== undefined
         ? scope.getByRole(chosen.role as Role, { name: chosen.name, exact: true, includeHidden: true })
         : null;
-    if (chosen.testId && await root.getByTestId(chosen.testId).count() !== 1) {
+    if (chosen.testId && await byTestId(root, chosen.testId).count() !== 1) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
     if (!element || await element.count() !== 1) {
@@ -162,7 +238,18 @@ export const test = base.extend<{
         const report = await inspectFailure(options.root ?? page, options);
         if (report) {
           await testInfo.attach('heal-mcp-locator-evidence', {
-            body: JSON.stringify(report), contentType: 'application/json',
+            body: JSON.stringify({
+              ...report,
+              originalSelectorHash: digest(report.originalSelector),
+              originalSelector: undefined,
+              evidence: {
+                ...report.evidence,
+                candidates: report.evidence.candidates.map((candidate) => ({
+                  id: candidate.id, role: candidate.role, name: candidate.name,
+                  scope: candidate.scope, testId: candidate.testId, observedAbsent: candidate.observedAbsent,
+                })),
+              },
+            }), contentType: 'application/json',
           });
         }
         return report;

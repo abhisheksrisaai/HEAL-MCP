@@ -9,6 +9,8 @@ export type RepairRequest = {
   candidates: ReadonlyArray<Candidate>;
   evidenceVersion?: number | string;
   matchingConfig?: MatchingConfig;
+  temporal?: { elapsedMs: number; count: number; visible: boolean; enabled: boolean }[];
+  failureHistory?: { outcome: 'passed' | 'failed'; durationMs: number }[];
 };
 type Refusal = 'unsupported_failure' | 'insufficient_evidence' | 'no_matching_target' | 'ambiguous_target' | 'low_confidence' | 'insufficient_margin';
 export type CandidateEvidence = {
@@ -63,20 +65,28 @@ function weights(target: Identity): Partial<Record<Field, number>> {
   return Object.fromEntries(active.map((field) => [field, (base[field] ?? 0) / total]));
 }
 
-export function diagnoseFailure({ failure, knownTarget }: Pick<RepairRequest, 'failure' | 'knownTarget'>) {
-  if (failure !== 'locator_missing') return { failure, eligible: false, reason: 'unsupported_failure', evidenceVersion: 1 } as const;
+export function diagnoseFailure({ failure, knownTarget, temporal = [], failureHistory = [] }: Pick<RepairRequest, 'failure' | 'knownTarget' | 'temporal' | 'failureHistory'>) {
+  const mixed = failureHistory.some((item) => item.outcome === 'passed') && failureHistory.some((item) => item.outcome === 'failed');
+  const appeared = temporal.some((item) => item.count > 0);
+  const classification = failure === 'assertion_mismatch' ? 'unsupported'
+    : temporal.some((item) => item.count > 1) ? 'ambiguous'
+      : failure === 'unknown' ? 'unsupported'
+      : mixed || (appeared && temporal.at(-1)?.count === 0) ? 'flaky_suspect'
+        : failure === 'timing' || appeared ? 'timing' : 'locator_missing';
+  const extra = { classification, retryRecommended: classification === 'timing' || classification === 'flaky_suspect' };
+  if (failure !== 'locator_missing' || classification !== 'locator_missing') return { failure, eligible: false, reason: 'unsupported_failure', evidenceVersion: 1, ...extra } as const;
   const hasTestId = nonempty(knownTarget?.testId);
   const hasAccessibleIdentity = nonempty(knownTarget?.role) && nonempty(knownTarget?.name)
     && scopeValues(knownTarget?.scope).length > 0;
   if (!hasTestId && !hasAccessibleIdentity) {
-    return { failure, eligible: false, reason: 'insufficient_evidence', evidenceVersion: 1 } as const;
+    return { failure, eligible: false, reason: 'insufficient_evidence', evidenceVersion: 1, ...extra } as const;
   }
-  return { failure, eligible: true, target: knownTarget!, evidenceVersion: 1 } as const;
+  return { failure, eligible: true, target: knownTarget!, evidenceVersion: 1, ...extra } as const;
 }
 
 /** Deterministic proposal only. No browser action is performed here. */
-export function proposeRepair({ failure, knownTarget, candidates, matchingConfig }: RepairRequest): RepairResult {
-  const diagnosis = diagnoseFailure({ failure, knownTarget });
+export function proposeRepair({ failure, knownTarget, candidates, matchingConfig, temporal, failureHistory }: RepairRequest): RepairResult {
+  const diagnosis = diagnoseFailure({ failure, knownTarget, temporal, failureHistory });
   const refused = (reason: Refusal, evidence: CandidateEvidence[] = [], confidence = 0): RepairResult =>
     ({ status: 'refused', reason, tier: 'proposed', confidence, evidence, evidenceVersion: 1 });
   if (!diagnosis.eligible) return refused(diagnosis.reason);

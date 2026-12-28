@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { expect } from '@playwright/test';
 import { test } from '../src/playwright';
@@ -13,6 +15,47 @@ const options = {
   timeout: 150,
 } as const;
 const inventory = pathToFileURL(join(__dirname, '../benchmarks/fixtures', `${cart.fixture}.html`)).href;
+
+test('record mode recovers a prior identity after a selector rename', async ({ page, heal }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'heal-record-'));
+  await page.setContent('<section><span>Profile</span><button id="old" data-testid="save">Save</button></section>');
+  const check = {
+    originalSelector: '#old', target: { role: 'button', name: 'Save', scope: 'Profile' },
+    scopeSelector: 'section', scopeLabelSelector: 'span', timeout: 80,
+    fingerprintDirectory: directory,
+  };
+  expect(await heal.checkLocator({ ...check, record: true })).toBeNull();
+  await page.locator('#old').evaluate((node) => { node.id = 'new'; });
+  const report = await heal.checkLocator({ ...check, target: {} });
+  expect(report).toMatchObject({ repair: { status: 'proposed' }, verification: { status: 'action_ready' } });
+});
+
+test('observation steps are excluded unless explicitly opted in', async ({ page, heal }) => {
+  await page.setContent('<section><span>Profile</span><button>Save</button></section>');
+  const report = await heal.checkLocator({
+    originalSelector: '#old', target: { role: 'button', name: 'Save', scope: 'Profile' },
+    scopeSelector: 'section', scopeLabelSelector: 'span', stepKind: 'verify',
+  });
+  expect(report).toMatchObject({ excluded: true, repair: { status: 'refused' } });
+});
+
+test('custom test-id attributes are captured and verified consistently', async ({ page, heal }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'heal-custom-id-'));
+  const config = join(directory, '.healmcp.json');
+  writeFileSync(config, JSON.stringify({ testIdAttribute: 'data-qa' }));
+  const previous = process.env.HEAL_MCP_CONFIG;
+  process.env.HEAL_MCP_CONFIG = config;
+  try {
+    await page.setContent('<section><span>Account</span><button data-qa="account-action">Enter</button></section>');
+    expect(await heal.checkLocator({
+      originalSelector: '#old', target: { testId: 'account-action' },
+      scopeSelector: 'section', scopeLabelSelector: 'span', timeout: 50,
+    })).toMatchObject({ repair: { status: 'proposed' }, verification: { status: 'action_ready' } });
+  } finally {
+    if (previous === undefined) delete process.env.HEAL_MCP_CONFIG;
+    else process.env.HEAL_MCP_CONFIG = previous;
+  }
+});
 
 test('captures live evidence inside the chosen frame and verifies the intended product', async ({ page, heal }, info) => {
   await page.goto(inventory);

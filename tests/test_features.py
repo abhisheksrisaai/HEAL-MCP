@@ -62,6 +62,20 @@ class ConfigAndCliTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_temporal_evidence_never_proposes_a_timing_repair(self):
+        evidence = RepairEvidence.model_validate({
+            **EVIDENCE,
+            "temporal": [
+                {"elapsedMs": 0, "count": 1, "visible": False, "enabled": False},
+                {"elapsedMs": 100, "count": 0, "visible": False, "enabled": False},
+            ],
+        })
+        result = await run_worker("propose_locator_repair", evidence)
+        self.assertEqual(result["status"], "refused")
+        diagnosis = await run_worker("diagnose_failure", evidence)
+        self.assertEqual(diagnosis["classification"], "flaky_suspect")
+        self.assertTrue(diagnosis["retryRecommended"])
+
     async def asyncTearDown(self):
         await worker.close()
 

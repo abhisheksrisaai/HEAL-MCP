@@ -38,11 +38,27 @@ class Candidate(Identity):
     )
 
 
+class TemporalSample(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    elapsed_ms: float = Field(alias="elapsedMs", ge=0)
+    count: int = Field(ge=0)
+    visible: bool
+    enabled: bool
+
+
+class FailureHistory(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    outcome: Literal["passed", "failed"]
+    duration_ms: float = Field(alias="durationMs", ge=0)
+
+
 class DiagnosisEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     failure: Failure
     known_target: Identity | None = Field(default=None, alias="knownTarget")
     evidence_version: int | str | None = Field(default=None, alias="evidenceVersion")
+    temporal: list[TemporalSample] | None = None
+    failure_history: list[FailureHistory] | None = Field(default=None, alias="failureHistory")
 
     @model_validator(mode="after")
     def check_version(self):
@@ -67,6 +83,10 @@ class ProjectConfig(BaseModel):
     audit_log: str | None = Field(default=None, alias="auditLog")
     knowledge_base: str | None = Field(default=None, alias="knowledgeBase")
     memory_ttl_days: float = Field(default=30, alias="memoryTtlDays")
+    test_id_attribute: str = Field(default="data-testid", alias="testIdAttribute", pattern=r"^[a-zA-Z_][\w-]*$")
+    fingerprint_directory: str = Field(default=".heal/fingerprints", alias="fingerprintDirectory")
+    heal_mode: Literal["conservative", "balanced", "aggressive"] = Field(default="balanced", alias="healMode")
+    no_heal_selectors: list[str] = Field(default_factory=list, alias="noHealSelectors")
 
     @field_validator("threshold", "margin")
     @classmethod
