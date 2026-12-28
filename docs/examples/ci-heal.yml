@@ -1,0 +1,48 @@
+name: Review locator failures
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          python -m pip install .
+      - run: npm test
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heal-evidence
+          path: heal-proposals/*.json
+          retention-days: 3
+      - if: failure() && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          for file in heal-proposals/*.json; do
+            test -f "$file" || continue
+            jq '.report' "$file" > "$RUNNER_TEMP/evidence.json"
+            heal-mcp apply --dry-run --evidence "$RUNNER_TEMP/evidence.json" | jq -r .diff >> "$RUNNER_TEMP/review.diff"
+          done
+      - if: failure() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const path = process.env.RUNNER_TEMP + '/review.diff'
+            const fs = require('fs')
+            if (!fs.existsSync(path)) return
+            const diff = fs.readFileSync(path,'utf8').slice(0,12000).replace(/@/g,'＠')
+            if (diff.trim()) await github.rest.issues.createComment({
+              ...context.repo, issue_number: context.issue.number,
+              body: 'Review only\n\n' + diff.split('\n').map(line => '    ' + line).join('\n')
+            })

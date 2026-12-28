@@ -14,9 +14,18 @@ This ledger describes source changes after v0.2.0. It is not a release announcem
 8. Implemented: explicit caller-owned action/effect callback; only a true probe produces effect_verified.
 9. Implemented: aggressiveness presets, wildcard selector/test-title-path/step exclusions, default verify/wait exclusions, per-check overrides.
 
-## Phases 2–4
+## Phase 2
 
-Items 10–27 are pending. Existing v0.2.0 features are not counted as new platform implementations.
+10. Implemented for unique JS/TS literal calls. Dry run defaults on, --write requires a verified report. History preferences guide the codemod. Complex scope chains require manual review.
+11. Implemented pending inbox, explicit decisions, approved identity lookup and rejection checks in fixture and CLI/MCP. Approval never executes browser actions.
+12. Implemented fixture-driven scan with JSON and human counts. The CLI consumes the fixture output, not arbitrary test programs.
+13. Implemented opt-in CI template and fast-fail guide. Ruby YAML parse passed. No PR comment was posted.
+
+Phase 2 gates passed. Playwright 44 → 45, Python 11 → 17, scoring 2 → 2, no skips. Typecheck, compilation and whitespace checks passed. Core 11 repairs / 3 refusals / 2 misses / 0 false passes. Phase 1 checkpoint 21232ce verified on GitHub.
+
+## Phases 3–4
+
+Items 14–27 pending.
 
 ## Gates
 

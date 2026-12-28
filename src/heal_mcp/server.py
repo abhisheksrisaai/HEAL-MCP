@@ -12,6 +12,7 @@ from typing import Literal
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from .actions import apply_report, review, review_decisions, scan_reports
 
 Failure = Literal["locator_missing", "assertion_mismatch", "timing", "unknown"]
 WORKER = Path(__file__).with_name("worker.mjs")
@@ -95,6 +96,10 @@ class ProjectConfig(BaseModel):
     tier2_margin: float = Field(default=0.25, alias="tier2Margin", ge=0.25, le=1)
     scroll_steps: int = Field(default=5, alias="scrollSteps", ge=1, le=100)
     scroll_timeout_ms: int = Field(default=500, alias="scrollTimeoutMs", ge=1)
+    proposal_inbox: str = Field(default="heal-proposals", alias="proposalInbox")
+    review_memory: str = Field(default=".heal/reviews.jsonl", alias="reviewMemory")
+    apply_minimum_tier: Literal["matched_in_browser", "action_ready", "effect_verified"] = Field(
+        default="matched_in_browser", alias="applyMinimumTier")
 
     @field_validator("threshold", "margin")
     @classmethod
@@ -236,16 +241,24 @@ def load_memory(config: ProjectConfig) -> list[dict]:
 async def run_worker(operation: str, evidence: DiagnosisEvidence) -> dict:
     config = load_config()
     payload = evidence.model_dump(by_alias=True, exclude_none=True)
+    decisions = review_decisions(Path(config.review_memory)) if operation == "propose_locator_repair" else {}
     if operation == "propose_locator_repair":
         payload["matchingConfig"] = {"threshold": config.threshold, "margin": config.margin}
         if payload.get("knownTarget") is None and payload["failure"] == "locator_missing":
             approved = {entry["fingerprint"]: entry for entry in load_memory(config)}
+            approved.update({key: entry for key, entry in decisions.items() if entry["verdict"] == "approved"})
             matched = [approved[fingerprint(candidate)] for candidate in payload["candidates"]
                        if fingerprint(candidate) in approved]
             if len(matched) == 1:
                 payload["knownTarget"] = matched[0]["locator"]
     start = time.perf_counter()
     result = await worker.call(operation, payload, config.worker_timeout_seconds)
+    if operation == "propose_locator_repair" and result.get("status") == "proposed":
+        selected = next((item for item in payload["candidates"] if item["id"] == result["candidateId"]), {})
+        if decisions.get(fingerprint(selected), {}).get("verdict") == "rejected":
+            result = {**result, "status": "refused", "reason": "no_matching_target", "negativeMemory": True}
+            result.pop("candidateId", None)
+            result.pop("locator", None)
     if operation == "propose_locator_repair":
         target = payload.get("knownTarget") or {}
         safe_target = safe_identity(target)
@@ -343,6 +356,17 @@ def main() -> None:
     reviewer.add_argument("--request-id", required=True)
     reviewer.add_argument("--verdict", required=True, choices=("accepted", "rejected", "missed"))
     reviewer.add_argument("--knowledge-base", type=Path)
+    applier = sub.add_parser("apply")
+    applier.add_argument("--evidence", required=True, type=Path)
+    applier.add_argument("--project", type=Path, default=Path.cwd())
+    apply_mode = applier.add_mutually_exclusive_group()
+    apply_mode.add_argument("--dry-run", dest="dry_run", action="store_true", default=True)
+    apply_mode.add_argument("--write", dest="dry_run", action="store_false", help="Explicitly opt in to writing the previewed change.")
+    for name in ("approve", "reject"):
+        command = sub.add_parser(name)
+        command.add_argument("id")
+    scanner = sub.add_parser("scan")
+    scanner.add_argument("--capture", type=Path, required=True, help="Live fixture scan capture.")
     args = parser.parse_args()
     if args.command is None:
         mcp.run(transport="stdio")
@@ -353,6 +377,19 @@ def main() -> None:
         print(json.dumps(asyncio.run(run_worker(operation, evidence)), ensure_ascii=False))
     elif args.command == "init":
         print(json.dumps({"created": init_project(args.directory)}))
+    elif args.command == "apply":
+        config = load_config()
+        print(json.dumps(apply_report(json.loads(args.evidence.read_text()), args.project,
+                                     args.dry_run, config.apply_minimum_tier)))
+    elif args.command in ("approve", "reject"):
+        config = load_config()
+        print(json.dumps(review(Path(config.proposal_inbox), args.id,
+                                "approved" if args.command == "approve" else "rejected",
+                                Path(config.review_memory))))
+    elif args.command == "scan":
+        result = scan_reports(json.loads(args.capture.read_text()))
+        print(", ".join(f"{n} {key}" for key, n in result["summary"].items()), file=__import__("sys").stderr)
+        print(json.dumps(result))
     elif args.command == "feedback":
         config = load_config()
         print(json.dumps(feedback(

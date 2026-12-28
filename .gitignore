@@ -11,3 +11,5 @@ dist/
 .pypirc
 .healmcp-audit.jsonl
 .healmcp-memory.jsonl
+heal-proposals/
+.heal/reviews.jsonl

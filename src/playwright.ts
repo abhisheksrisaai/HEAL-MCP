@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
-import { alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
+import { preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
 import { contextOf, enumerate } from './browser-capture';
 
 type Root = Page | Frame;
@@ -54,6 +54,8 @@ function fixtureConfig() {
     tier2Threshold: raw.tier2Threshold ?? 0.98, tier2Margin: raw.tier2Margin ?? 0.25,
     scrollSteps: raw.scrollSteps ?? 5, scrollTimeoutMs: raw.scrollTimeoutMs ?? 500,
     auditLog: process.env.HEAL_MCP_AUDIT_LOG ?? raw.auditLog,
+    reviewMemory: raw.reviewMemory ?? '.heal/reviews.jsonl',
+    proposalInbox: raw.proposalInbox ?? 'heal-proposals',
   };
   for (const field of ['threshold', 'margin', 'tier2Threshold', 'tier2Margin'] as const) {
     if (typeof config[field] !== 'number' || !Number.isFinite(config[field]) || config[field] < 0 || config[field] > 1) {
@@ -198,14 +200,27 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history };
   const mode = options.healMode ?? config.healMode;
   const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
-  const repair = proposeRepair({
+  let repair = proposeRepair({
     ...evidence, matchingConfig: candidates.some((item) => item.captureTier === 2)
       ? { threshold: Math.max(config.tier2Threshold, presets[mode as keyof typeof presets].threshold),
           margin: Math.max(config.tier2Margin, presets[mode as keyof typeof presets].margin) }
       : presets[mode as keyof typeof presets],
   });
+  if (repair.status === 'proposed' && existsSync(config.reviewMemory)) {
+    const id = repair.candidateId;
+    const chosen = candidates.find(item => item.id === id)!;
+    const key = ({ role, name, scope, testId }: Identity) => JSON.stringify({ role, name, scope, testId });
+    const latest = readFileSync(config.reviewMemory, 'utf8').split('\n').filter(Boolean)
+      .map(line => JSON.parse(line)).reverse().find(item => key(item.locator) === key(chosen));
+    if (latest?.verdict === 'rejected') {
+      repair = { status: 'refused', reason: 'no_matching_target', tier: 'proposed',
+        confidence: repair.confidence, evidenceVersion: 1, evidence: repair.evidence };
+    }
+  }
+  const preference = baseline ? preferredLocator(JSON.parse(readFileSync(
+    resolve(fingerprintDirectory, digest(originalSelector) + '.json'), 'utf8')).history) : undefined;
   const verification = await verifyInBrowser();
-  return { originalSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
+  return { originalSelector, preference, scopeSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
     captureTier: candidates.some((item) => item.captureTier === 2) ? 2 : 1,
     limitations: captured.limitations, traversal: captured.traversal };
 
@@ -261,14 +276,31 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
 }
 
 export type LocatorFailureReport = NonNullable<Awaited<ReturnType<typeof inspectFailure>>>;
+function safeReport(report: LocatorFailureReport) {
+  const identity = ({role, name, testId, scope}: Identity) => ({role, name, testId, scope});
+  return { ...report, originalSelectorHash: digest(report.originalSelector), originalSelector: undefined,
+    evidence: { ...report.evidence, knownTarget: identity(report.evidence.knownTarget ?? {}) },
+    repair: report.repair.status === 'proposed' ? { ...report.repair, locator: identity(report.repair.locator) } : report.repair };
+}
+
 export const test = base.extend<{
   heal: {
     checkLocator: (options: LocatorCheck) => Promise<LocatorFailureReport | null>;
     checkPage: (options: LocatorCheck[]) => Promise<ReturnType<typeof alignTrees>>;
+    scan: (options: LocatorCheck[]) => Promise<{ source: 'live_capture'; checks: { locatorId: string; report: ReturnType<typeof safeReport> | null }[] }>;
   };
 }>({
   heal: async ({ page }, use, testInfo) => {
     await use({
+      async scan(options) {
+        if (options.some((item) => item.verifyEffect)) throw new Error('Scan cannot execute effect probes.');
+        const checks = [];
+        for (const item of options) {
+          const report = await inspectFailure(item.root ?? page, { ...item, testName: item.testName ?? testInfo.titlePath.join(' / '), record: false });
+          checks.push({ locatorId: digest(item.originalSelector), report: report && safeReport(report) });
+        }
+        return { source: 'live_capture', checks };
+      },
       async checkPage(options) {
         if (!options.length) return alignTrees([], []);
         const first = options[0];
@@ -289,20 +321,17 @@ export const test = base.extend<{
           ...options, testName: options.testName ?? testInfo.titlePath.join(' / '),
         });
         if (report) {
+          const persisted = safeReport(report);
           await testInfo.attach('heal-mcp-locator-evidence', {
-            body: JSON.stringify({
-              ...report,
-              originalSelectorHash: digest(report.originalSelector),
-              originalSelector: undefined,
-              evidence: {
-                ...report.evidence,
-                candidates: report.evidence.candidates.map((candidate) => ({
-                  id: candidate.id, role: candidate.role, name: candidate.name,
-                  scope: candidate.scope, testId: candidate.testId, observedAbsent: candidate.observedAbsent,
-                })),
-              },
-            }), contentType: 'application/json',
+            body: JSON.stringify(persisted), contentType: 'application/json',
           });
+          if (report.repair.status === 'proposed') {
+            const config = fixtureConfig();
+            const id = digest(JSON.stringify(persisted));
+            mkdirSync(config.proposalInbox, { recursive: true });
+            const path = resolve(config.proposalInbox, id + '.json');
+            if (!existsSync(path)) writeFileSync(path, JSON.stringify({ id, status: 'pending', report: persisted }, null, 2) + '\n', { mode: 0o600 });
+          }
         }
         return report;
       },
