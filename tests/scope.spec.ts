@@ -38,3 +38,17 @@ test('sibling sections with the same label still refuse as ambiguous scope', asy
   expect(report?.repair.status).toBe('proposed');
   expect(report?.verification).toMatchObject({ tier: 'proposed', reason: 'scope_not_unique' });
 });
+
+test('capture compacts whitespace in recorded chains and live labels without changing punctuation', async ({page,heal},info) => {
+  const check = {...options, originalSelector:'#export', fingerprintDirectory:info.outputPath('fingerprints')};
+  await page.setContent(`<main aria-label="  Sales   Team  "><section><h2>
+    Q4&nbsp;  Reports — EU
+  </h2><button id="export">Export</button></section></main>`);
+  expect(await heal.checkLocator({...check,record:true})).toBeNull();
+  await page.locator('button').evaluate(button => button.id = 'new');
+  const result = await heal.checkLocator(check);
+  expect(result?.evidence.knownTarget?.scope).toEqual(['Sales Team','Q4 Reports — EU']);
+  expect(result?.evidence.candidates[0].scope).toBe('Q4 Reports — EU');
+  expect(result?.evidence.candidates[0].context?.ancestors).toEqual(['Sales Team','Q4 Reports — EU']);
+  expect(result?.verification.tier).toBe('action_ready');
+});

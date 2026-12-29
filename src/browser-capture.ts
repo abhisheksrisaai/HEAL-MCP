@@ -24,8 +24,12 @@ export async function uniqueIdHash(root: CaptureRoot, element: Locator) {
   return (await inspectId(root, element)).hash;
 }
 
+export function scopeText(label: string) {
+  return label.replace(/\s+/gu, ' ').trim();
+}
+
 export async function contextOf(element: Locator, scopeLabelSelector: string) {
-  return element.evaluate((node, selector) => {
+  const context = await element.evaluate((node, selector) => {
     const ancestors: string[] = [];
     const container: string[] = [];
     let parent: Element | null = node.parentElement;
@@ -46,6 +50,8 @@ export async function contextOf(element: Locator, scopeLabelSelector: string) {
     return { ancestors, container, siblingIndex: index,
       previous: name(siblings[index - 1]), next: name(siblings[index + 1]) };
   }, scopeLabelSelector);
+  context.ancestors = context.ancestors.map(scopeText).filter(Boolean);
+  return context;
 }
 
 // This key only links repeated observations. It never contributes to identity scoring.
@@ -104,7 +110,7 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           const role = match?.[1] ?? await element.getAttribute('role') ?? await element.evaluate((node) => node.localName === 'button' ? 'button' : undefined);
           const testId = await element.getAttribute(options.testIdAttribute);
           const context = await contextOf(element, options.scopeLabelSelector);
-          const scopeName = labels.length === 1 ? labels[0].trim() : context.ancestors;
+          const scopeName = labels.length === 1 ? scopeText(labels[0]) : context.ancestors;
           const domId = options.trustStableId ? await inspectId(root, element) : undefined;
           const observedAbsent: NonNullable<Candidate['observedAbsent']> = [];
           if (testId === null) observedAbsent.push('testId');

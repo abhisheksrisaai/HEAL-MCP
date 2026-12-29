@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
 import { fingerprintHistory, anchorStatus, preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
-import { uniqueIdHash, contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
+import { scopeText, uniqueIdHash, contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
 
 type ClickPosition = { x: number; y: number };
 type Root = Page | Frame;
@@ -213,6 +213,7 @@ async function inspectFailure(root: Root, options: LocatorCheck, scanning = fals
       if (options.record) {
         const accessible = accessibleIdentity(await original.ariaSnapshot());
         const context = await contextOf(original, scopeLabelSelector);
+        const fallback = options.target.scope;
         const testId = await original.getAttribute(config.testIdAttribute);
         const bounds = await original.boundingBox();
         const viewport = await original.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -224,7 +225,8 @@ async function inspectFailure(root: Root, options: LocatorCheck, scanning = fals
         saveFingerprint(fingerprintDirectory, originalSelector, {
           evidenceVersion: 1, identity: {
             role: accessible.role, name: accessible.name,
-            scope: context.ancestors.length ? context.ancestors : options.target.scope,
+            scope: context.ancestors.length ? context.ancestors
+              : Array.isArray(fallback) ? fallback.map(scopeText) : fallback && scopeText(fallback),
             ...(testId ? { testId } : {}),
           },
           ...(options.trustStableId ? {trustedIdHash: await uniqueIdHash(root, original)} : {}),
