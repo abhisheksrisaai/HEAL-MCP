@@ -35,7 +35,7 @@ Enable Playwright Test tracing with `--trace on` or `trace: 'retain-on-failure'`
 
 Replay ignores recorded decisions and verification claims. It never opens a browser or applies edits. Plain traces lack the prior identity contract and are rejected. Keep trace archives private because Playwright itself may capture sensitive page content.
 
-## Partially covered controls (unreleased)
+## Partially covered controls
 
 `checkLocator` can scroll a fully off-screen control into view before testing stability. When the center is covered, the fixture samples a bounded grid inside the padding box and checks an exposed point with a Playwright trial click. If verification fails it keeps the control blocked. A fully covered button requires a layout fix.
 
@@ -51,7 +51,7 @@ verifyEffect: async (locator, position) => {
 
 Confirm the initial state before checking the effect. For a manual action, use `verification.position` only on the same verified locator in the live layout. Never force a click or reuse an offset across runs. The static codemod refuses position-dependent repairs.
 
-## Silent selector retargeting (unreleased)
+## Silent selector retargeting
 
 A broken selector fails loudly; a retargeted one does not. After a refactor, a class or text selector can keep resolving while pointing at a different control, so the test stays green while exercising the wrong element. When a fingerprint recording exists for the selector, `checkLocator` compares the live control identity (role, accessible name, innermost scope label, and test ID, plus the trusted DOM-id hash when `trustStableId` is enabled) against the latest recording before passing. Any drift returns a report with `classification: 'selector_retargeted'` and a `retargeted` detail object listing the drifted fields with recorded and observed identities. `heal.scan` surfaces the same finding for audits.
 

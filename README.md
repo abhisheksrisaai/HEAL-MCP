@@ -8,6 +8,14 @@ For example, two product rows can both contain an **Add to cart** button. Either
 
 ![HEAL-MCP rejects the bike-light decoy and verifies the backpack button in the browser.](https://raw.githubusercontent.com/abhisheksrisaai/HEAL-MCP/main/docs/assets/backpack-decoy.gif)
 
+## What changed in 0.5.1
+
+A selector can still resolve after a refactor and point to the wrong button. With a prior recording, `checkLocator` and `heal.scan` now report `selector_retargeted` when the observed identity changes. Assert on the classification to fail CI. The fixture never proposes a replacement for this finding.
+
+For off-screen targets, `checkLocator` scrolls before checking stability. If the center is covered, it tests alternate click positions. Fully covered controls stay blocked. See the [integration guide](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.5.1/docs/integration.md) for the callback and reporting examples.
+
+**Upgrading an existing fixture?** After upgrading the Python package, run `heal-mcp init --directory heal-upgrade` and review the changes against your current `healmcp-setup/fixture` directory. The installer preserves existing files.
+
 ## What changed in 0.5.0
 
 Recorded stable DOM identity now works through the Playwright fixture on real apps, not only in the synthetic benchmark: fixture scoring no longer gives ID-less competitors hypothetical credit for the recorded ID, recordings compare normalized identities across scope representations, and reports expose anchor diagnostics (`anchor`, `anchorReason`, `healMode`, matching settings). On the pinned Vue TodoMVC regression trial, recall with recorded IDs rises from 1/3 to 2/3 repairable cases with zero false passes; simultaneous label-and-scope changes without a stable ID remain safely refused. The Playwright fixture is now bundled in the Python distribution (`heal-mcp init` vendors it into your project), and `heal-mcp trace <trace.zip>` replays captured HEAL evidence from Playwright traces offline. Benchmarks are preserved: core 11 repairs / 3 refusals / 2 misses / 0 false passes; v2 33 repairs without recorded IDs and 42 with them, 0 false passes. Confidence thresholds (0.85 / 0.15) are unchanged and no new runtime dependencies were added.
@@ -99,7 +107,7 @@ Inspect `anchor`, `anchorReason`, `healMode` and `matchingConfig` in the report.
 
 After an attachment timeout, the fixture enumerates all interactive candidates in the configured scopes, reads their accessibility snapshots, and attaches a JSON report. Pass `report.evidence` as the `evidence` argument to `propose_locator_repair`. Pass `root: frame` when diagnosing a locator inside an iframe.
 
-`proposed` means only the scorer ran. `matched_in_browser` means a unique visible locator resolved. `action_ready` additionally means it was enabled, its bounding box stayed stable, and a click point was unobscured at the time of the check. For partially covered controls, [use the verified position](docs/integration.md#partially-covered-controls-unreleased). Run the original action and assertions to verify behavior. Only an explicit caller-provided `verifyEffect` callback can return a successful post-action check and upgrade the result to `effect_verified`. The fixture leaves edits and replay to the caller.
+`proposed` means only the scorer ran. `matched_in_browser` means a unique visible locator resolved. `action_ready` additionally means it was enabled, its bounding box stayed stable, and a click point was unobscured at the time of the check. For partially covered controls, [use the verified position](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.5.1/docs/integration.md#partially-covered-controls). Run the original action and assertions to verify behavior. Only an explicit caller-provided `verifyEffect` callback can return a successful post-action check and upgrade the result to `effect_verified`. The fixture leaves edits and replay to the caller.
 
 A recorded selector can also fail silently: it still resolves, but now points at a different control (for example after a class or label refactor retargets it). When recordings exist, `checkLocator` compares the live role, name, scope, and test ID against the latest recording (plus the trusted stable ID when `trustStableId` is on) and returns a `selector_retargeted` report instead of passing. Detection is report-only: assert on `report?.classification` if a green-but-wrong test is unacceptable in your suite.
 
