@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Actionability checks now sample a bounded click-point grid and scroll fully off-screen controls into view before stability checks, expose the verified click position to effect callbacks, and refuse position-dependent repairs in the static codemod.
+- Silent selector retargeting detection: when a recorded selector still resolves but now points at a control whose role, name, scope, test ID, or trusted stable ID differs from the recording, `checkLocator` returns a `selector_retargeted` report instead of passing silently. Detection is report-only and requires prior recordings.
+
 ## [0.5.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.5.0)
 
 - Fixed recorded-ID recovery when unrelated controls have no DOM ID. Unobserved and duplicate IDs remain uncertain. Equivalent string and single-level array scopes now agree across recordings.

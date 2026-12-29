@@ -50,3 +50,9 @@ verifyEffect: async (locator, position) => {
 ```
 
 Confirm the initial state before checking the effect. For a manual action, use `verification.position` only on the same verified locator in the live layout. Never force a click or reuse an offset across runs. The static codemod refuses position-dependent repairs.
+
+## Silent selector retargeting (unreleased)
+
+A broken selector fails loudly; a retargeted one does not. After a refactor, a class or text selector can keep resolving while pointing at a different control, so the test stays green while exercising the wrong element. When a fingerprint recording exists for the selector, `checkLocator` compares the live control identity (role, accessible name, innermost scope label, and test ID, plus the trusted DOM-id hash when `trustStableId` is enabled) against the latest recording before passing. Any drift returns a report with `classification: 'selector_retargeted'` and a `retargeted` detail object listing the drifted fields with recorded and observed identities. `heal.scan` surfaces the same finding for audits.
+
+Detection is report-only: the original locator still resolves, so `checkLocator` does not throw and no repair is proposed. Assert on the classification (for example `expect(report?.classification).not.toBe('selector_retargeted')`) wherever a silent retarget must fail the build. Without recordings there is nothing to compare against, and passing selectors remain silent.

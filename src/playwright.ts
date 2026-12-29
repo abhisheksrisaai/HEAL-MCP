@@ -120,6 +120,37 @@ async function clickPoint(element: Locator) {
   });
 }
 
+// A selector can keep resolving yet point at a different control after a refactor.
+// Compare the live identity against the latest recording; any drift is reported,
+// never silently treated as a pass. Detection failures must not break a passing locator.
+async function detectRetarget(root: Root, original: Locator, baseline: { identity: Identity; trustedIdHash?: string; context?: { ancestors?: string[] } }, options: LocatorCheck, scopeLabelSelector: string) {
+  const config = fixtureConfig();
+  const accessible = accessibleIdentity(await original.ariaSnapshot());
+  const context = await contextOf(original, scopeLabelSelector);
+  const observed: Identity = { role: accessible.role, name: accessible.name };
+  if (context.ancestors.length) observed.scope = context.ancestors;
+  const testId = await original.getAttribute(config.testIdAttribute);
+  if (testId) observed.testId = testId;
+  const recorded: Identity = baseline.identity;
+  const fields: string[] = [];
+  const same = (a?: string, b?: string) => normalize(a ?? '') === normalize(b ?? '');
+  if (!same(recorded.role, observed.role)) fields.push('role');
+  if (!same(recorded.name, observed.name)) fields.push('name');
+  const scopes = (value: Identity['scope']) => [value ?? []].flat().map((entry) => normalize(entry));
+  // A recorded scope that fell back to the caller-provided target (no DOM-derived
+  // ancestors at record time) is not comparable against a live empty scope.
+  const recordedScopeDerived = !baseline.context || (baseline.context.ancestors?.length ?? 0) > 0;
+  if (recordedScopeDerived && scopes(recorded.scope).length && JSON.stringify(scopes(recorded.scope)) !== JSON.stringify(scopes(observed.scope))) fields.push('scope');
+  if (recorded.testId && recorded.testId !== observed.testId) fields.push('testId');
+  let stableId: 'match' | 'mismatch' | undefined;
+  if (options.trustStableId && baseline.trustedIdHash) {
+    stableId = (await uniqueIdHash(root, original)) === baseline.trustedIdHash ? 'match' : 'mismatch';
+    if (stableId === 'mismatch') fields.push('stableId');
+  }
+  if (!fields.length) return null;
+  return { fields, recorded, observed, ...(stableId ? { stableId } : {}) };
+}
+
 async function inspectFailure(root: Root, options: LocatorCheck, scanning = false) {
   const { scopeSelector, scopeLabelSelector, originalSelector } = options;
   const config = fixtureConfig();
@@ -204,6 +235,24 @@ async function inspectFailure(root: Root, options: LocatorCheck, scanning = fals
           attributeHashes: Object.fromEntries(Object.entries(attributes).map(([key, value]) => [key, digest(value)])),
           context,
         });
+      }
+      if (!options.record && baseline) {
+        try {
+          const retargeted = await detectRetarget(root, original, baseline, options, scopeLabelSelector);
+          if (retargeted) {
+            logOutcome('failed');
+            return {
+              originalSelector, evidenceVersion: 1, healMode: mode, anchor, anchorReason,
+              evidence: { failure: 'unknown', knownTarget: target, candidates: [], evidenceVersion: 1, temporal, stableIdHistory } as RepairRequest,
+              repair: proposeRepair({ failure: 'unknown', candidates: [] }),
+              verification: { status: 'not_proposed', tier: 'proposed' } as BrowserVerification,
+              classification: 'selector_retargeted', retryRecommended: false,
+              temporal, limitations: [] as { type: string; detail: string }[],
+              traversal: { bounded: true, maxPasses: 0, deadlineReached: false },
+              captureTier: 1, retargeted,
+            };
+          }
+        } catch { /* Retarget detection must never break a passing locator. */ }
       }
       logOutcome('passed');
       return null;
