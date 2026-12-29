@@ -14,7 +14,8 @@ from mcp.server.mcpserver import Context
 from mcp import types
 from mcp.shared.exceptions import NoBackChannelError
 from urllib.parse import urlparse, unquote
-from . import audit, tasks
+from . import audit, tasks, trace
+from zipfile import BadZipFile
 from .impact import impact
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -43,7 +44,7 @@ class Candidate(Identity):
     domIdHash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     captureTier: Literal[1, 2] | None = None
     context: dict | None = None
-    observed_absent: list[Literal["testId", "role", "name", "scope", "elementId", "tag", "inputType", "placeholder"]] | None = Field(
+    observed_absent: list[Literal["domIdHash", "testId", "role", "name", "scope", "elementId", "tag", "inputType", "placeholder"]] | None = Field(
         default=None, alias="observedAbsent",
     )
 
@@ -247,12 +248,15 @@ def load_memory(config: ProjectConfig) -> list[dict]:
         raise ToolError("Invalid HEAL-MCP config field: knowledgeBase.") from error
 
 
-async def run_worker(operation: str, evidence: DiagnosisEvidence, root=Path.cwd()) -> dict:
+async def run_worker(operation: str, evidence: DiagnosisEvidence, root=Path.cwd(), *, minimums=None) -> dict:
     config = load_config(root)
     payload = evidence.model_dump(by_alias=True, exclude_none=True)
     decisions = review_decisions(Path(config.review_memory)) if operation == "propose_locator_repair" else {}
     if operation == "propose_locator_repair":
         payload["matchingConfig"] = {"threshold": config.threshold, "margin": config.margin}
+        if minimums:
+            for field, value in payload["matchingConfig"].items():
+                payload["matchingConfig"][field] = max(value, minimums[field])
         if payload.get("knownTarget") is None and payload["failure"] == "locator_missing":
             approved = {entry["fingerprint"]: entry for entry in load_memory(config)}
             approved.update({key: entry for key, entry in decisions.items() if entry["verdict"] == "approved"})
@@ -410,11 +414,18 @@ def init_project(directory: Path) -> list[str]:
         "healmcp-setup/cursor.json": json.dumps({"mcpServers": {"heal-mcp": {"command": "heal-mcp"}}}, indent=2) + "\n",
         "healmcp-setup/vscode.json": json.dumps({"servers": {"heal-mcp": {"type": "stdio", "command": "heal-mcp"}}}, indent=2) + "\n",
         "healmcp-setup/playwright.txt": (
-            "import { test } from '/absolute/path/to/HEAL-MCP/src/playwright';\n"
-            "// Replace the path with your HEAL-MCP source checkout.\n"
-            "// Use test instead of @playwright/test in the relevant spec.\n"
+            "// From tests/example.spec.ts with @playwright/test installed\n"
+            "import { test } from '../healmcp-setup/fixture/playwright';\n"
         ),
     }
+    package = Path(__file__).parent
+    fixture = package / "fixture"
+    if not fixture.is_dir():  # Editable source checkout
+        fixture = package.parent
+    for name in ("playwright.ts", "browser-capture.ts", "audit.ts"):
+        snippets[f"healmcp-setup/fixture/{name}"] = (fixture / name).read_text(encoding="utf-8")
+    for name in ("repair.ts", "capture.ts"):
+        snippets[f"healmcp-setup/fixture/heal_mcp/{name}"] = (package / name).read_text(encoding="utf-8")
     created = []
     for name, content in snippets.items():
         path = directory / name
@@ -428,12 +439,30 @@ def init_project(directory: Path) -> list[str]:
     return created
 
 
+async def replay_trace(path: Path) -> list[dict]:
+    captures = []
+    for report in trace.reports(path):
+        evidence = RepairEvidence.model_validate(report["evidence"])
+        if len({item.id for item in evidence.candidates}) != len(evidence.candidates):
+            raise ValueError("Duplicate candidate")
+        limits = report.get("matchingConfig", {})
+        for field in ("threshold", "margin"):
+            if limits and not 0 <= limits[field] <= 1:
+                raise ValueError("Invalid matching config")
+        captures.append((evidence, limits))
+    if not captures:
+        raise ValueError("Missing HEAL evidence")
+    return [await run_worker("propose_locator_repair", evidence, minimums=limits)
+            for evidence, limits in captures]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="heal-mcp")
     sub = parser.add_subparsers(dest="command")
     for name in ("diagnose", "propose"):
         command = sub.add_parser(name)
         command.add_argument("--evidence", required=True, type=Path)
+    sub.add_parser("trace").add_argument("archive", type=Path)
     initializer = sub.add_parser("init")
     initializer.add_argument("--directory", type=Path, default=Path.cwd())
     reviewer = sub.add_parser("feedback")
@@ -476,6 +505,12 @@ def main() -> None:
             mcp.run(transport="streamable-http", host="127.0.0.1", port=args.port)
         else:
             mcp.run(transport="stdio")
+    elif args.command == "trace":
+        try:
+            results = asyncio.run(replay_trace(args.archive))
+        except (OSError, BadZipFile, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+            parser.error("Expected a readable Playwright trace with valid HEAL evidence attachments.")
+        print(json.dumps(results))
     elif args.command == "validate":
         try:
             data = json.loads(args.evidence.read_text())

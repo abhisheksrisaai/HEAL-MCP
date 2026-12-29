@@ -43,7 +43,13 @@ class ConfigAndCliTests(unittest.TestCase):
             target = Path(directory)
             created = init_project(target)
             self.assertIn(".healmcp.json", created)
+            fixture = target / "healmcp-setup/fixture"
+            for file in ("playwright.ts", "browser-capture.ts", "audit.ts", "heal_mcp/repair.ts", "heal_mcp/capture.ts"):
+                self.assertTrue((fixture / file).read_text())
+            entry = fixture / "playwright.ts"
+            entry.write_text("// local changes")
             self.assertEqual(init_project(target), [])
+            self.assertEqual(entry.read_text(), "// local changes")
 
     def test_feedback_round_trip_and_no_candidate_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -141,3 +147,25 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                 kb.write_text(json.dumps(entry) + "\n")
                 expired = await run_worker("propose_locator_repair", no_baseline)
                 self.assertEqual(expired["reason"], "insufficient_evidence")
+
+
+class TraceTests(unittest.TestCase):
+    def test_replay_rescores_only_attached_evidence(self):
+        import hashlib
+        from zipfile import ZipFile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.zip"
+            raw = json.dumps({"evidence": EVIDENCE, "verification": {"tier": "effect_verified"},
+                              "repair": {"candidateId": "bike"}}).encode()
+            key = hashlib.sha1(raw, usedforsecurity=False).hexdigest()
+            attachment = {"name": "heal-mcp-locator-evidence", "sha1": key}
+            with ZipFile(path, "w") as archive:
+                archive.writestr("test.trace", json.dumps({"type": "after", "attachments": [attachment]}))
+                archive.writestr("resources/" + key, raw)
+            result, = json.loads(subprocess.check_output([COMMAND, "trace", str(path)]))
+            self.assertEqual((result["candidateId"], result["tier"]), ("bag", "proposed"))
+            with ZipFile(path, "w") as archive:
+                archive.writestr("test.trace", '{"type":"after"}')
+            invalid = subprocess.run([COMMAND, "trace", str(path)], capture_output=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"HEAL evidence", invalid.stderr)

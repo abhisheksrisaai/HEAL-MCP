@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed recorded-ID recovery when unrelated controls have no DOM ID. Unobserved and duplicate IDs remain uncertain. Equivalent string and single-level array scopes now agree across recordings.
+- Added anchor diagnostics and the active healing mode to fixture reports, plus a browser regression against Vue TodoMVC.
+- Bundled the TypeScript Playwright fixture with the Python distribution. Run `heal-mcp init` to copy it without overwriting existing files.
+- Added offline `heal-mcp trace trace.zip` rescoring for traces containing HEAL evidence attachments.
+
 ## [0.4.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.4.0)
 
 ### Locator repair

@@ -12,12 +12,16 @@ export type CaptureOptions = {
 };
 
 /** No raw DOM ID leaves the live capture. A duplicate anywhere in this frame invalidates the key. */
-export async function uniqueIdHash(root: CaptureRoot, element: Locator) {
+async function inspectId(root: CaptureRoot, element: Locator) {
   const { id, selector } = await element.evaluate(node => ({id:node.id, selector:'#' + CSS.escape(node.id)}));
-  if (!id.trim()) return;
+  if (!id.trim()) return {status: 'absent'} as const;
   const byId = root.locator('css=' + selector);
-  if (await byId.count() !== 1 || await element.and(byId).count() !== 1) return;
-  return digest(id);
+  if (await byId.count() !== 1 || await element.and(byId).count() !== 1) return {status: 'uncertain'} as const;
+  return {status: 'unique', hash: digest(id)} as const;
+}
+
+export async function uniqueIdHash(root: CaptureRoot, element: Locator) {
+  return (await inspectId(root, element)).hash;
 }
 
 export async function contextOf(element: Locator, scopeLabelSelector: string) {
@@ -101,7 +105,11 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           const testId = await element.getAttribute(options.testIdAttribute);
           const context = await contextOf(element, options.scopeLabelSelector);
           const scopeName = labels.length === 1 ? labels[0].trim() : context.ancestors;
-          const identity = { role, name, scope: scopeName, testId: testId ?? undefined };
+          const domId = options.trustStableId ? await inspectId(root, element) : undefined;
+          const observedAbsent: NonNullable<Candidate['observedAbsent']> = [];
+          if (testId === null) observedAbsent.push('testId');
+          if (domId?.status === 'absent') observedAbsent.push('domIdHash');
+          const identity = { role, name, scope: scopeName, testId: testId ?? undefined, domIdHash: domId?.hash };
           // Track physical nodes independently of semantic identity, including lookalikes.
           const nodeKey = await element.evaluate((node, identifier) => {
             const key = Symbol.for('heal-mcp-capture-id');
@@ -133,8 +141,7 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           })) findings.push({type:'label_divergence', candidateId});
           entries.push({ locator: element, nodeKey, position, candidate: {
             ...identity, id: String(entries.length + 1), captureTier: tier,
-            ...(options.trustStableId ? { domIdHash: await uniqueIdHash(root, element) } : {}),
-            observedAbsent: testId === null ? ['testId'] : [],
+            observedAbsent,
             context: { ...context, container: ['frame:' + digest(root.url()), ...context.container] },
           } });
         }

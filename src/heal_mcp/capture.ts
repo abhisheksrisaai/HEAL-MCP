@@ -34,14 +34,32 @@ export function loadFingerprint(directory: string, selector: string): Fingerprin
   return fingerprintHistory(directory, selector).at(-1);
 }
 
-export function stableIds(history: Fingerprint[]) {
+function normalizedIdentity(identity: Identity) {
+  const scopes = [identity.scope ?? []].flat().map(normalize);
+  return [normalize(identity.role ?? ''), normalize(identity.name ?? ''), ...scopes];
+}
+
+export function anchorStatus(history: Fingerprint[], enabled: boolean) {
+  const absent = (reason: string) => ({ anchor: 'absent', anchorReason: reason, hashes: undefined } as const);
+  if (!enabled) return absent('disabled');
+  if (history.length < 2) return absent('insufficient_recordings');
   const [a, b] = history.slice(-2);
-  if (!a?.trustedIdHash || a.trustedIdHash !== b?.trustedIdHash ||
-      a.attributeHashes.elementId !== a.trustedIdHash || b.attributeHashes.elementId !== b.trustedIdHash ||
-      a.recordedAt === b.recordedAt || !a.visible || !b.visible || !a.enabled || !b.enabled ||
-      a.identity.testId || b.identity.testId || !b.identity.role || !b.identity.name ||
-      JSON.stringify(a.identity) !== JSON.stringify(b.identity)) return;
-  return [a.trustedIdHash, b.trustedIdHash];
+  if (a.identity.testId || b.identity.testId) return absent('test_id_preferred');
+  if (!a.trustedIdHash || !b.trustedIdHash) return absent('no_trusted_id');
+  if (a.trustedIdHash !== b.trustedIdHash) return absent('id_changed');
+  if (a.attributeHashes.elementId !== a.trustedIdHash || b.attributeHashes.elementId !== b.trustedIdHash ||
+      !/^[a-f0-9]{64}$/.test(a.trustedIdHash) || a.trustedIdHash === digest('')) return absent('invalid_id_hash');
+  if (a.recordedAt === b.recordedAt) return absent('duplicate_recording');
+  if (!a.visible || !b.visible || !a.enabled || !b.enabled) return absent('not_actionable');
+  const first = normalizedIdentity(a.identity);
+  const second = normalizedIdentity(b.identity);
+  if (second.length < 3 || second.some(value => !value)) return absent('incomplete_identity');
+  if (first.length !== second.length || first.some((value, i) => value !== second[i])) return absent('identity_changed');
+  return {anchor: 'engaged' as const, anchorReason: 'consistent_recordings', hashes: [a.trustedIdHash, b.trustedIdHash]};
+}
+
+export function stableIds(history: Fingerprint[]) {
+  return anchorStatus(history, true).hashes;
 }
 
 export function classify(failure: RepairRequest['failure'], samples: TemporalSample[] = [],

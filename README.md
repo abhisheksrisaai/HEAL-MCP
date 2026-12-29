@@ -23,7 +23,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install heal-mcp
 ```
 
-To upgrade an existing environment, run `python -m pip install --upgrade heal-mcp`. If you use the optional Playwright fixture, update its separate source checkout to [v0.4.0](https://github.com/abhisheksrisaai/HEAL-MCP/tree/v0.4.0) as well.
+To upgrade an existing environment, run `python -m pip install --upgrade heal-mcp`. The published 0.4.0 fixture requires a [source checkout](https://github.com/abhisheksrisaai/HEAL-MCP/tree/v0.4.0). To try the bundled fixture and trace replay before release, run `python -m pip install .` from this checkout.
 
 Add the installed command to your MCP client's stdio configuration. Use an absolute path. On Windows the entry point is `.venv\Scripts\heal-mcp.exe`.
 
@@ -75,7 +75,7 @@ heal-mcp init --directory /path/to/test-project
 
 ## Capture evidence in Playwright
 
-The optional fixture lives in the [TypeScript source checkout](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/src/playwright.ts). Import its `test` export to use `heal.checkLocator()`:
+With the development build installed, run `heal-mcp init` in your Playwright project. It copies the fixture and matching engine into `healmcp-setup/fixture/`. Keep your project's own `@playwright/test` installation. From `tests/example.spec.ts`, import `{ test }` from `../healmcp-setup/fixture/playwright`. See the [integration example](docs/integration.md) for a complete test.
 
 ```ts
 const report = await heal.checkLocator({
@@ -86,6 +86,12 @@ const report = await heal.checkLocator({
   timeout: locatorCheckTimeoutMs,
 });
 ```
+
+Inspect `anchor`, `anchorReason`, `healMode` and `matchingConfig` in the report. An engaged anchor means the prior recordings qualified. The current control still has to pass scoring and verification. In the [Vue TodoMVC trial](trials/README.md), two recordings recovered a relabeled button alongside ID-less filter links. Simultaneous label and scope changes still refused.
+
+- Run `heal-mcp trace trace.zip` to rescore HEAL attachments offline. Replay never grants a browser verification tier.
+- Preview a verified edit with `heal-mcp apply --evidence report.json`. Only `--write` modifies files. Repairs that depend on a live ID hash require manual review.
+- See [selector scans and approval](docs/actions.md) and [audit reports](docs/platform.md) for CI and local review.
 
 After an attachment timeout, the fixture enumerates all interactive candidates in the configured scopes, reads their accessibility snapshots, and attaches a JSON report. Pass `report.evidence` as the `evidence` argument to `propose_locator_repair`. Pass `root: frame` when diagnosing a locator inside an iframe.
 

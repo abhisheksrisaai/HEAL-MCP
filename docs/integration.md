@@ -1,10 +1,10 @@
 # Playwright integration
 
-The fixture is in the TypeScript source checkout. Install Playwright in the test project, then import `test` from the checked-out `src/playwright.ts` file. The PyPI package provides the MCP server and CLI; it does not install a Playwright npm dependency.
+Install the development wheel and run `heal-mcp init` in a project with `@playwright/test` and Chromium installed. The example assumes a spec under `tests/`. The fixture is copied as TypeScript. To upgrade, generate a clean copy in another directory and review the diff. Existing files are never overwritten.
 
 ```ts
 import { expect } from '@playwright/test';
-import { test } from '/absolute/path/to/HEAL-MCP/src/playwright';
+import { test } from '../healmcp-setup/fixture/playwright';
 
 test('repair a product button', async ({ page, heal }) => {
   await page.goto('/products');
@@ -28,3 +28,9 @@ The fixture checks attachment of the original selector, enumerates interactive e
 `proposed` means only deterministic matching ran. `matched_in_browser` means a unique visible candidate resolved, but it was disabled, unstable during the check, or obscured. `action_ready` adds enabled, stable bounding box, and center-point hit testing. These checks are point-in-time observations; the caller still runs the action and intended assertion. No tool clicks or edits the test.
 
 When a selector matches multiple elements, the fixture returns an `unsupported_failure` refusal. Assertion mismatches and timing issues remain outside locator repair.
+
+## Replay a captured failure
+
+Enable Playwright Test tracing with `--trace on` or `trace: 'retain-on-failure'`. Run `heal-mcp trace path/to/trace.zip` locally. It reads the HEAL JSON attachments referenced by `test.trace`, checks their content hashes, validates the evidence, and prints a JSON array of fresh decisions in attachment order. The current project's review memory and scoring settings apply. Recorded thresholds and margins can only make replay stricter. The trace index and referenced evidence have a combined 32 MiB read limit.
+
+Replay ignores recorded decisions and verification claims. It never opens a browser or applies edits. Plain traces lack the prior identity contract and are rejected. Keep trace archives private because Playwright itself may capture sensitive page content.

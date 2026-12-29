@@ -2,7 +2,7 @@ const fields = ['testId', 'role', 'name', 'scope', 'elementId', 'tag', 'inputTyp
 type Field = typeof fields[number];
 export type Identity = Partial<Record<Exclude<Field, 'scope'>, string>> & { scope?: string | string[] };
 export type TreeContext = { ancestors: string[]; container: string[]; siblingIndex: number; previous?: string; next?: string };
-export type Candidate = Identity & { id: string; domIdHash?: string; observedAbsent?: Field[]; captureTier?: 1 | 2; context?: TreeContext };
+export type Candidate = Identity & { id: string; domIdHash?: string; observedAbsent?: (Field | 'domIdHash')[]; captureTier?: 1 | 2; context?: TreeContext };
 export type MatchingConfig = { threshold?: number; margin?: number };
 export type RepairRequest = {
   failure: 'locator_missing' | 'assertion_mismatch' | 'timing' | 'unknown';
@@ -119,7 +119,9 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
       if (anchor && field === 'testId') {
         if (!candidate.domIdHash) {
           result.missing.push('domIdHash');
-          result.possibleScore += weight;
+          // An observed ID-less element cannot own the historical key.
+          // Missing data from a partial capture remains uncertain.
+          if (!candidate.observedAbsent?.includes('domIdHash')) result.possibleScore += weight;
         } else if (candidate.domIdHash === anchor) {
           result.matches.push('domIdHash');
           result.score += weight;

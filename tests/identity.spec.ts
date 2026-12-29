@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from '../src/playwright';
-import { digest } from '../src/heal_mcp/capture';
+import { anchorStatus, digest, type Fingerprint } from '../src/heal_mcp/capture';
 import { proposeRepair, type Candidate, type RepairRequest } from '../src/heal_mcp/repair';
 
 const prior = {role:'button', name:'Save', scope:'Details'};
@@ -88,4 +88,27 @@ test('callback locator remains bound to the recorded ID after a replacement', as
     return false;
   }});
   expect(checked).toBe(true);
+});
+
+test('recordings accept equivalent scope shapes and explain changed or missing evidence', () => {
+  const first: Fingerprint = {
+    identity:prior, evidenceVersion:1, recordedAt:'first', visible:true, enabled:true, siblingIndex:0,
+    visualRegion:'center', attributeHashes:{elementId:hash}, trustedIdHash:hash,
+  };
+  const second = {...first, recordedAt:'second', identity:{scope:[' DETAILS '], name:'Save', role:'button'}};
+  expect(anchorStatus([first,second], true)).toMatchObject({anchor:'engaged', hashes:[hash,hash]});
+  expect(anchorStatus([first], true).anchorReason).toBe('insufficient_recordings');
+  expect(anchorStatus([first,second], false).anchorReason).toBe('disabled');
+  second.identity.scope.push('Other');
+  expect(anchorStatus([first,second], true).anchorReason).toBe('identity_changed');
+});
+
+test('a confirmed missing DOM ID removes only hypothetical ID credit', () => {
+  const rival: Candidate = {id:'filter',name:'All',role:'link',scope:'Details'};
+  const score = () => proposeRepair({...request,candidates:[changed,rival]});
+  expect(score()).toMatchObject({reason:'insufficient_evidence'});
+  rival.observedAbsent = ['domIdHash'];
+  expect(score()).toMatchObject({candidateId:'one'});
+  Object.assign(rival, prior);
+  expect(score().status).toBe('refused');
 });

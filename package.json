@@ -8,7 +8,8 @@
     "benchmark": "node benchmarks/compare.mjs",
     "benchmark:core": "node benchmarks/core.mjs",
     "test:baseline": "playwright test benchmarks/baseline.spec.ts",
-    "benchmark:v2": "playwright test benchmarks/v2.spec.ts"
+    "benchmark:v2": "playwright test benchmarks/v2.spec.ts",
+    "trial:vue": "playwright test -c trials/vue.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.62.0",

@@ -52,3 +52,17 @@ jobs:
           python -m venv "$RUNNER_TEMP/healwright"
           "$HEALWRIGHT_PYTHON" -m pip install healwright==0.1.0
           npm run benchmark
+      - uses: actions/checkout@v7
+        with:
+          repository: tastejs/todomvc
+          ref: ff43b02e59dfa604386bb382034b2cd07c2bcd8a
+          sparse-checkout: examples/vue
+          path: upstream-todomvc
+          persist-credentials: false
+      - name: Verify bundled fixture and MCP on Vue TodoMVC
+        env:
+          TODOMVC_VUE_DIR: ${{ github.workspace }}/upstream-todomvc/examples/vue
+        run: |
+          (cd "$TODOMVC_VUE_DIR" && npm ci --ignore-scripts)
+          export PATH="$RUNNER_TEMP/heal-mcp-wheel/bin:$PATH"
+          sh trials/check-wheel.sh

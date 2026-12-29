@@ -77,5 +77,10 @@ class RecordedIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["status"], "proposed")
             self.assertEqual(result["locator"]["scope"], "New collection")
             self.assertEqual(result["tier"], "proposed")
+            rival = {"id": "filter", "role": "link", "name": "All", "scope": TARGET["scope"]}
+            evidence["candidates"].append(rival)
+            self.assertEqual((await propose())["reason"], "insufficient_evidence")
+            rival["observedAbsent"] = ["domIdHash"]
+            self.assertEqual((await propose())["candidateId"], "one")
             evidence["candidates"].append({**chosen,"id":"two"})
             self.assertEqual((await propose())["reason"], "ambiguous_target")

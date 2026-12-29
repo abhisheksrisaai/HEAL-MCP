@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
-import { fingerprintHistory, stableIds, preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
+import { fingerprintHistory, anchorStatus, preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
 import { uniqueIdHash, contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
 
 type Root = Page | Frame;
@@ -99,7 +99,8 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const fingerprintDirectory = options.fingerprintDirectory ?? config.fingerprintDirectory;
   const recordings = options.record ? [] : fingerprintHistory(fingerprintDirectory, originalSelector);
   const baseline = recordings.at(-1);
-  const stableIdHistory = options.trustStableId ? stableIds(recordings) : undefined;
+  const {anchor, anchorReason, hashes: stableIdHistory} = anchorStatus(recordings, options.trustStableId === true);
+  const mode = options.healMode ?? config.healMode;
   const target = baseline?.identity ?? options.target;
   const timeout = options.timeout ?? config.locatorTimeoutMs;
   if (!Number.isFinite(timeout) || timeout <= 0) {
@@ -111,7 +112,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     config.noHealSteps.some((pattern: string) => matchesPattern(options.stepName ?? '', pattern)) ||
     ((options.stepKind === 'verify' || options.stepKind === 'wait') && !options.allowObservationHealing)) {
     return {
-      originalSelector, evidenceVersion: 1,
+      originalSelector, evidenceVersion: 1, healMode: mode, anchor: 'absent' as const, anchorReason: 'excluded',
       evidence: { failure: 'unknown', knownTarget: target, candidates: [], evidenceVersion: 1 } as RepairRequest,
       repair: proposeRepair({ failure: 'unknown', candidates: [] }),
       verification: { status: 'not_proposed', tier: 'proposed' } as BrowserVerification,
@@ -204,7 +205,6 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const classification = classify(failure, temporal, history);
   if (classification.classification === 'timing' || classification.classification === 'flaky_suspect') failure = 'timing';
   const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history, stableIdHistory };
-  const mode = options.healMode ?? config.healMode;
   const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
   const request = {
     ...evidence, matchingConfig: candidates.some((item) => item.captureTier === 2)
@@ -262,7 +262,8 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   } else {
     verification = await verifyInBrowser();
   }
-  return { originalSelector, visibleOnly, ...(list ? { requiresRemount: true } : {}),
+  return { originalSelector, healMode: mode, matchingConfig: request.matchingConfig,
+    anchor, anchorReason, visibleOnly, ...(list ? { requiresRemount: true } : {}),
     visualRegion, findings: captured.findings, preference, scopeSelector,
     evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
     captureTier: candidates.some((item) => item.captureTier === 2) ? 2 : 1,
