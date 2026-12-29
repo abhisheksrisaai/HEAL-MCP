@@ -61,3 +61,21 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(result.is_error)
                     self.assertIn(message, result.content[0].text)
                     self.assertEqual(len((await client.list_tools()).tools), 2)
+
+class RecordedIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recorded_change_and_conflict(self):
+        import hashlib
+        key = hashlib.sha256(b"original").hexdigest()
+        chosen = {**TARGET, "scope":"New collection","id":"one","domIdHash":key}
+        evidence = {**MISSING, "stableIdHistory":[key,key], "candidates":[chosen]}
+        async with Client(server()) as client:
+            async def propose():
+                result = await client.call_tool("propose_locator_repair", {"evidence":evidence})
+                self.assertFalse(result.is_error, result.content)
+                return result.structured_content
+            result = await propose()
+            self.assertEqual(result["status"], "proposed")
+            self.assertEqual(result["locator"]["scope"], "New collection")
+            self.assertEqual(result["tier"], "proposed")
+            evidence["candidates"].append({**chosen,"id":"two"})
+            self.assertEqual((await propose())["reason"], "ambiguous_target")

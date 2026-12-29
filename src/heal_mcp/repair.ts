@@ -2,7 +2,7 @@ const fields = ['testId', 'role', 'name', 'scope', 'elementId', 'tag', 'inputTyp
 type Field = typeof fields[number];
 export type Identity = Partial<Record<Exclude<Field, 'scope'>, string>> & { scope?: string | string[] };
 export type TreeContext = { ancestors: string[]; container: string[]; siblingIndex: number; previous?: string; next?: string };
-export type Candidate = Identity & { id: string; observedAbsent?: Field[]; captureTier?: 1 | 2; context?: TreeContext };
+export type Candidate = Identity & { id: string; domIdHash?: string; observedAbsent?: Field[]; captureTier?: 1 | 2; context?: TreeContext };
 export type MatchingConfig = { threshold?: number; margin?: number };
 export type RepairRequest = {
   failure: 'locator_missing' | 'assertion_mismatch' | 'timing' | 'unknown';
@@ -10,12 +10,16 @@ export type RepairRequest = {
   candidates: ReadonlyArray<Candidate>;
   evidenceVersion?: number | string;
   matchingConfig?: MatchingConfig;
+  stableIdHistory?: string[];
   temporal?: { elapsedMs: number; count: number; visible: boolean; enabled: boolean }[];
   failureHistory?: { outcome: 'passed' | 'failed'; durationMs: number }[];
 };
 type Refusal = 'unsupported_failure' | 'insufficient_evidence' | 'no_matching_target' | 'ambiguous_target' | 'low_confidence' | 'insufficient_margin';
 export type CandidateEvidence = {
-  candidateId: string; matches: Field[]; conflicts: Field[]; missing: Field[];
+  candidateId: string;
+  matches: (Field | 'domIdHash')[];
+  conflicts: (Field | 'domIdHash')[];
+  missing: (Field | 'domIdHash')[];
   score: number; possibleScore: number; scopeLevel?: number;
 };
 export type RepairResult = (
@@ -86,14 +90,22 @@ export function diagnoseFailure({ failure, knownTarget, temporal = [], failureHi
 }
 
 /** Deterministic proposal only. No browser action is performed here. */
-export function proposeRepair({ failure, knownTarget, candidates, matchingConfig, temporal, failureHistory }: RepairRequest): RepairResult {
+export function proposeRepair({ failure, knownTarget, candidates, matchingConfig, temporal, failureHistory, stableIdHistory }: RepairRequest): RepairResult {
   const diagnosis = diagnoseFailure({ failure, knownTarget, temporal, failureHistory });
   const refused = (reason: Refusal, evidence: CandidateEvidence[] = [], confidence = 0): RepairResult =>
     ({ status: 'refused', reason, tier: 'proposed', confidence, evidence, evidenceVersion: 1 });
   if (!diagnosis.eligible) return refused(diagnosis.reason);
   if (new Set(candidates.map(item => item.id)).size !== candidates.length) return refused('ambiguous_target');
   const target = diagnosis.target;
-  const fieldWeights = weights(target);
+  // A trusted, exact historic ID uses the existing test-ID weight distribution.
+  // Require independent semantic corroboration and never replace a supplied test ID.
+  const anchor = stableIdHistory?.[0];
+  if (stableIdHistory && (!anchor || !/^[a-f0-9]{64}$/.test(anchor) ||
+      stableIdHistory.length < 2 || !stableIdHistory.every(value => value === anchor) ||
+      Object.keys(target).some(key => !['role', 'name', 'scope'].includes(key)))) {
+    return refused('insufficient_evidence');
+  }
+  const fieldWeights = anchor ? weights({...target, testId: anchor}) : weights(target);
   let threshold = matchingConfig?.threshold ?? 0.85;
   let margin = matchingConfig?.margin ?? 0.15;
   if (![threshold, margin].every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) {
@@ -104,6 +116,17 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
     for (const field of fields) {
       const weight = fieldWeights[field];
       if (weight === undefined) continue;
+      if (anchor && field === 'testId') {
+        if (!candidate.domIdHash) {
+          result.missing.push('domIdHash');
+          result.possibleScore += weight;
+        } else if (candidate.domIdHash === anchor) {
+          result.matches.push('domIdHash');
+          result.score += weight;
+          result.possibleScore += weight;
+        } else result.conflicts.push('domIdHash');
+        continue;
+      }
       const expected = field === 'scope' ? scopeValues(target.scope) : [target[field] as string];
       const observed = field === 'scope' ? scopeValues(candidate.scope) : nonempty(candidate[field]) ? [candidate[field] as string] : [];
       if (!observed.length) {
@@ -111,13 +134,18 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
         if (!candidate.observedAbsent?.includes(field)) result.possibleScore += weight;
         continue;
       }
-      const level = observed.findIndex((value) => expected.some((item) => normalize(item) === normalize(value)));
+      // An unchanged outer container cannot corroborate a changed leaf and label.
+      const leafOnly = anchor && field === 'scope';
+      const level = observed.findIndex((value, index) => {
+        if (leafOnly) return index === observed.length - 1 && normalize(value) === normalize(expected.at(-1)!);
+        return expected.some(item => normalize(item) === normalize(value));
+      });
       if (level >= 0) {
         result.matches.push(field);
         result.score += weight;
         result.possibleScore += weight;
         if (field === 'scope') result.scopeLevel = level;
-      } else if (field === 'name') {
+      } else if (field === 'name' && !anchor) {
         const similarity = Math.max(...observed.flatMap((value) => expected.map((item) => nameSimilarity(item, value))));
         result.conflicts.push(field);
         result.score += weight * similarity;
@@ -141,7 +169,18 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
   if (best.missing.length && best.possibleScore >= threshold && best.score < threshold) {
     return refused('insufficient_evidence', evidence, confidence);
   }
-  const testIdMatch = best.matches.includes('testId');
+  if (anchor) {
+    if (candidates.filter(c => c.domIdHash === anchor).length > 1) return refused('ambiguous_target', evidence, confidence);
+    if (!best.matches.includes('domIdHash')) return refused('no_matching_target', evidence, confidence);
+    if (best.missing.length) return refused('insufficient_evidence', evidence, confidence);
+    if (!best.matches.includes('role') || !(best.matches.includes('scope') || best.matches.includes('name'))) {
+      return refused('no_matching_target', evidence, confidence);
+    }
+    // A second control still carrying the old identity contradicts the recorded ID.
+    if (ranked.slice(1).some(item => item.matches.includes('role') && item.matches.includes('name') &&
+        item.matches.includes('scope'))) return refused('ambiguous_target', evidence, confidence);
+  }
+  const testIdMatch = best.matches.includes('testId') || best.matches.includes('domIdHash');
   if (best.conflicts.some((field) => field !== 'name' && !(testIdMatch && field === 'scope'))) {
     return refused('no_matching_target', evidence, confidence);
   }
@@ -152,5 +191,7 @@ export function proposeRepair({ failure, knownTarget, candidates, matchingConfig
     return refused('insufficient_evidence', evidence, confidence);
   }
   if (rival && best.score - rival.score < margin) return refused('insufficient_margin', evidence, confidence);
-  return { status: 'proposed', candidateId: best.candidateId, locator: { ...target }, tier: 'proposed', confidence, evidence, evidenceVersion: 1 };
+  const chosen = candidates.find(c => c.id === best.candidateId)!;
+  const locator = anchor ? {role: chosen.role, name: chosen.name, scope: chosen.scope} : { ...target };
+  return { status: 'proposed', candidateId: best.candidateId, locator, tier: 'proposed', confidence, evidence, evidenceVersion: 1 };
 }

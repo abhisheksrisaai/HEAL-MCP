@@ -40,6 +40,7 @@ class Identity(BaseModel):
 
 class Candidate(Identity):
     id: str
+    domIdHash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     captureTier: Literal[1, 2] | None = None
     context: dict | None = None
     observed_absent: list[Literal["testId", "role", "name", "scope", "elementId", "tag", "inputType", "placeholder"]] | None = Field(
@@ -79,6 +80,7 @@ class DiagnosisEvidence(BaseModel):
 
 
 class RepairEvidence(DiagnosisEvidence):
+    stableIdHistory: list[str] | None = None
     candidates: list[Candidate]
 
 

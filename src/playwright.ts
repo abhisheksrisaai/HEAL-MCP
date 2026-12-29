@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
-import { preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
-import { contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
+import { fingerprintHistory, stableIds, preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
+import { uniqueIdHash, contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
 
 type Root = Page | Frame;
 type Role = Parameters<Page['getByRole']>[0];
@@ -17,6 +17,7 @@ type LocatorCheck = {
   timeout?: number;
   includeHidden?: boolean;
   record?: boolean;
+  trustStableId?: boolean;
   fingerprintDirectory?: string;
   healMode?: 'conservative' | 'balanced' | 'aggressive';
   stepKind?: 'action' | 'verify' | 'wait';
@@ -96,7 +97,9 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const { scopeSelector, scopeLabelSelector, originalSelector } = options;
   const config = fixtureConfig();
   const fingerprintDirectory = options.fingerprintDirectory ?? config.fingerprintDirectory;
-  const baseline = options.record ? undefined : loadFingerprint(fingerprintDirectory, originalSelector);
+  const recordings = options.record ? [] : fingerprintHistory(fingerprintDirectory, originalSelector);
+  const baseline = recordings.at(-1);
+  const stableIdHistory = options.trustStableId ? stableIds(recordings) : undefined;
   const target = baseline?.identity ?? options.target;
   const timeout = options.timeout ?? config.locatorTimeoutMs;
   if (!Number.isFinite(timeout) || timeout <= 0) {
@@ -165,6 +168,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
             scope: context.ancestors.length ? context.ancestors : options.target.scope,
             ...(testId ? { testId } : {}),
           },
+          ...(options.trustStableId ? {trustedIdHash: await uniqueIdHash(root, original)} : {}),
           recordedAt: new Date().toISOString(), visible: await original.isVisible(),
           enabled: await original.isEnabled(),
           siblingIndex: await original.evaluate((node) => [...node.parentElement!.children].indexOf(node)),
@@ -192,14 +196,14 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       includeHidden: options.includeHidden ?? config.includeHidden };
     captured = await enumerate(root, captureOptions, 1);
     candidates = captured.entries.map((entry) => entry.candidate);
-    if (options.tier2 && proposeRepair({ failure, knownTarget: target, candidates }).status === 'refused') {
+    if (options.tier2 && proposeRepair({ failure, knownTarget: target, candidates, stableIdHistory }).status === 'refused') {
       captured = await enumerate(root, captureOptions, 2);
       candidates = captured.entries.map((entry) => entry.candidate);
     }
   }
   const classification = classify(failure, temporal, history);
   if (classification.classification === 'timing' || classification.classification === 'flaky_suspect') failure = 'timing';
-  const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history };
+  const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history, stableIdHistory };
   const mode = options.healMode ?? config.healMode;
   const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
   const request = {
@@ -212,7 +216,11 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   let visibleOnly = false;
   if (repair.status === 'refused' && repair.reason === 'ambiguous_target' &&
       !options.virtualizedSelector && repair.confidence === 1 && !target.testId) {
-    const tied = repair.evidence.filter(item => item.score === 1).map(item => item.candidateId);
+    // A CSS-hidden twin may have a different ID. Re-score the visible subset
+    // with the same recorded anchor so the visible control must still own it.
+    const tied = repair.evidence.filter(item => stableIdHistory
+      ? item.matches.includes('role') && item.matches.includes('name') && item.matches.includes('scope')
+      : item.score === 1).map(item => item.candidateId);
     const twin = await responsiveTwin(captured.entries, tied);
     if (twin) {
       const eligible = candidates.filter(c => !tied.includes(c.id) || c.id === twin.candidate.id);
@@ -234,8 +242,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
         confidence: repair.confidence, evidenceVersion: 1, evidence: repair.evidence };
     }
   }
-  const preference = baseline ? preferredLocator(JSON.parse(readFileSync(
-    resolve(fingerprintDirectory, digest(originalSelector) + '.json'), 'utf8')).history) : undefined;
+  const preference = baseline ? preferredLocator(recordings) : undefined;
   let visualRegion: string | undefined;
   const selectedId = repair.status === 'proposed' ? repair.candidateId : undefined;
   const selected = captured.entries.find(item => item.candidate.id === selectedId);
@@ -262,6 +269,11 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     limitations: captured.limitations, traversal: captured.traversal };
 
   async function stillSelected(element: Locator) {
+    if (stableIdHistory) {
+      if (await uniqueIdHash(root, element) !== stableIdHistory[0] || !selected) return false;
+      const {role, name} = selected.candidate;
+      if (!role || !name || await element.and(root.getByRole(role as Role, {name, exact:true})).count() !== 1) return false;
+    }
     if (visibleOnly) {
       return selected && await element.count() === 1 && await element.evaluate((node, key) =>
         Reflect.get(node, Symbol.for('heal-mcp-capture-id')) === key, selected.nodeKey);
@@ -284,7 +296,7 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     if (!chosen) return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     const testIdMatched = repair.evidence.some((item) =>
       item.candidateId === repair.candidateId && item.matches.includes('testId'));
-    const expectedScopes = testIdMatched && chosen.scope ? [chosen.scope].flat()
+    const expectedScopes = (testIdMatched || stableIdHistory) && chosen.scope ? [chosen.scope].flat()
       : Array.isArray(target.scope) ? target.scope
         : target.scope ? [target.scope] : chosen.scope ? [chosen.scope].flat() : [];
     const matchingScopes: Locator[] = [];
@@ -309,12 +321,17 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       : chosen.role && chosen.name !== undefined
         ? scope.getByRole(chosen.role as Role, { name: chosen.name, exact: true, includeHidden: true })
         : null;
-    const element = visibleOnly ? resolved?.filter({visible:true}) : resolved;
+    let element = visibleOnly ? resolved?.filter({visible:true}) : resolved;
     if (chosen.testId && await byTestId(root, chosen.testId).count() !== 1) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
     if (!element || await element.count() !== 1 || !await stillSelected(element)) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
+    }
+    if (stableIdHistory && chosen.role && chosen.name) {
+      // Keep the exact key and role on the callback locator even if the UI rerenders.
+      const css = await element.evaluate(node => 'css=#' + CSS.escape(node.id));
+      element = element.and(root.locator(css)).and(root.getByRole(chosen.role as Role, {name:chosen.name, exact:true}));
     }
     if (!(await element.isVisible())) return { status: 'unverified', tier: 'proposed', reason: 'locator_hidden' };
     visualRegion = await element.evaluate(node => {

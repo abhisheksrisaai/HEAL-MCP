@@ -6,10 +6,19 @@ import type { Candidate } from './heal_mcp/repair';
 export type CaptureRoot = Frame | Page;
 export const interactive = 'button,input,select,textarea,a[href],[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="combobox"],[role="switch"],[role="menuitem"],[role="slider"],[role="spinbutton"],[contenteditable="true"]';
 export type CaptureOptions = {
-  testIdAttribute: string; includeHidden: boolean;
+  trustStableId?: boolean; testIdAttribute: string; includeHidden: boolean;
   scopeSelector: string; scopeLabelSelector: string;
   virtualizedSelector?: string; scrollSteps: number; scrollTimeoutMs: number;
 };
+
+/** No raw DOM ID leaves the live capture. A duplicate anywhere in this frame invalidates the key. */
+export async function uniqueIdHash(root: CaptureRoot, element: Locator) {
+  const { id, selector } = await element.evaluate(node => ({id:node.id, selector:'#' + CSS.escape(node.id)}));
+  if (!id.trim()) return;
+  const byId = root.locator('css=' + selector);
+  if (await byId.count() !== 1 || await element.and(byId).count() !== 1) return;
+  return digest(id);
+}
 
 export async function contextOf(element: Locator, scopeLabelSelector: string) {
   return element.evaluate((node, selector) => {
@@ -124,6 +133,7 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           })) findings.push({type:'label_divergence', candidateId});
           entries.push({ locator: element, nodeKey, position, candidate: {
             ...identity, id: String(entries.length + 1), captureTier: tier,
+            ...(options.trustStableId ? { domIdHash: await uniqueIdHash(root, element) } : {}),
             observedAbsent: testId === null ? ['testId'] : [],
             context: { ...context, container: ['frame:' + digest(root.url()), ...context.container] },
           } });

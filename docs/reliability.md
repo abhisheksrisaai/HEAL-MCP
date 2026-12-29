@@ -20,3 +20,30 @@ Passing instrumented steps can opt in to `record: true`. Record mode writes boun
 - For a child frame with an effect callback, the fixture scrolls the control into view and runs Playwright's trial action to check whether the parent document blocks it. The callback still owns the real action.
 - A full-score role/name/scope tie without test IDs can be resolved when exactly one twin is visible and every other twin is suppressed by CSS display:none. Explicit hidden attributes, disabled controls and offscreen controls do not qualify as evidence of a responsive variant. All candidates remain in the report. A visibleOnly decision rechecks the captured node and keeps the visibility filter in generated code. Replaying the evidence through MCP alone still refuses the tie.
 - Multiple matching visible controls, unrelated label replacements and missing scope identities still require additional evidence. Use a stable test ID from a known-good run. A visible twin is not proof of business equivalence, and DOM ID reuse at an identical offset can be ambiguous. Test the intended effect independently.
+
+## Record a stable DOM ID for label or scope changes
+
+Use this only if the application assigns persistent IDs to logical controls. Exclude generated IDs, recycled list slots and shared dialogs that reuse one ID for different operations. Keep separate fingerprint directories for different applications, pages and workflows.
+
+```ts
+const check = {
+  originalSelector: '.save-settings',
+  target: { role: 'button', name: 'Save', scope: 'Profile' },
+  scopeSelector: 'section',
+  scopeLabelSelector: 'h2',
+  fingerprintDirectory: '.heal/fingerprints/settings',
+  trustStableId: true,
+};
+
+// In two independent known-good runs, after confirming the expected page:
+await heal.checkLocator({ ...check, record: true });
+
+// On a later build, in the normal test:
+const report = await heal.checkLocator(check);
+```
+
+Recording samples a successful selector check. Only run it on a version whose behavior you have validated independently. The two latest records must have distinct timestamps, the same accessible identity and the same unique, nonempty ID hash, with both controls visible and enabled. Old recordings without explicit trust do not enable this path. Test IDs retain their existing precedence.
+
+The repair engine compares SHA-256 digests exactly. An exact ID contributes 0.80, role 0.10, name 0.05 and the innermost scope 0.05. The role must agree and at least one of name or scope must still match after normalization. A single changed field scores 0.95, below the conservative and tier-2 floor of 0.98. The normal threshold and margin still apply. A competing control with the complete prior identity blocks repair, subject to the live CSS-hidden twin check. The fixture verifies the unique ID again and constrains the caller's effect locator to it. A static edit cannot preserve a hash-only identity, so apply refuses these reports.
+
+Evidence v1 accepts optional `stableIdHistory` (matching SHA-256 digests from prior captures) and `domIdHash` per candidate. Supply the fixture's evidence directly to MCP. External callers are responsible for the provenance of supplied history. Digests reveal equality and can be guessed for common IDs. Keep reports local. Successful identity checks alone cannot establish that a renamed operation still has its original business effect.

@@ -60,6 +60,8 @@ def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier
     tier = report.get("verification", {}).get("tier") or report.get("verification", {}).get("status")
     if report.get("repair", {}).get("status") != "proposed" or TIERS.get(tier, 0) < TIERS[minimum_tier]:
         raise ValueError("Browser verification at the required tier is mandatory.")
+    if report.get("evidence", {}).get("stableIdHistory") is not None:
+        raise ValueError("A hashed DOM identity requires live verification. Review the edit manually.")
     if report.get("requiresRemount"):
         raise ValueError("Virtualized target requires a live scroll and re-verification.")
     if report.get("applicable") is False or report.get("conflicts"):

@@ -137,3 +137,10 @@ class ActionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "live scroll"):
                 apply_report(data, root, dry_run=False)
             self.assertEqual(file.read_text(), 'page.locator("#old")')
+
+    def test_static_edit_cannot_drop_required_live_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = report()
+            evidence["evidence"]["stableIdHistory"] = ["a"*64, "a"*64]
+            with self.assertRaisesRegex(ValueError, "live verification"):
+                apply_report(evidence, Path(directory), dry_run=False)

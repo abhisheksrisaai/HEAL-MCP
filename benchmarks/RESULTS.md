@@ -38,7 +38,17 @@ The command prints per-case results and fails if heal-mcp produces a false pass,
 
 ## Browser benchmark v2
 
-Run `HEAL_V2_OUTPUT=benchmarks/v2.json npm run benchmark:v2` and `python3 benchmarks/summarize.py benchmarks/v2.json` after installing Chromium and npm dependencies. Three deterministic label/order variants per category. Precision counts correct clicks among attempted actions. Recall uses fixable cases. Safe stops include six engine refusals and six blocked actions (hidden or disabled). Dashes indicate no denominator. These synthetic results do not predict field precision.
+The benchmark runs the same 54 scenarios twice. The original run has no ID history. The paired run gives the fixture two prior recordings for controls with persistent DOM IDs. It keeps the existing test-ID and ID-rename cases independent of that history. Synthetic results measure which control was clicked.
+
+| Evidence | Repairs / 42 | Recall | Safe stops | Misses | False passes |
+|---|---:|---:|---:|---:|---:|
+| Original, before and after | 33 | 78.6% | 12 | 9 | 0 |
+| Recorded, previous engine (473df6c) | 33 | 78.6% | 12 | 9 | 0 |
+| Recorded, current source | 42 | 100% | 12 | 0 | 0 |
+
+All nine gains required prior evidence. For the recorded run, see [stable ID setup](https://github.com/abhisheksrisaai/HEAL-MCP/blob/main/docs/reliability.md#record-a-stable-dom-id-for-label-or-scope-changes). Use this only when the application guarantees persistent IDs. The table by category below covers the original evidence.
+
+Run `HEAL_V2_OUTPUT=benchmarks/v2.json HEAL_RECORDED_OUTPUT=benchmarks/v2-recorded.json npm run benchmark:v2` and `python3 benchmarks/summarize.py benchmarks/v2.json` after installing Chromium and npm dependencies. Three deterministic label/order variants per category. Precision counts correct clicks among attempted actions. Recall uses fixable cases. Safe stops include six engine refusals and six blocked actions (hidden or disabled). Dashes indicate no denominator. These synthetic results do not predict field precision.
 
 On current main, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 in [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.3.0/benchmarks/v2.json). Two iframe, three virtualized and three responsive cases now pass. All eight ran the expected action. The 54 scenarios, click oracle, scoring thresholds and refusal cases are unchanged.
 
@@ -63,3 +73,17 @@ On current main, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 
 | unicode | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
 | virtualized | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
 | Total | 33 | 12 | 9 | 0 | 100.0% | 78.6% | 21.4% |
+
+### Recorded evidence comparison
+
+The [previous engine](v2-recorded-before.json) was run from a clean export of 473df6c with the paired spec copied in. It produced 33 repairs and therefore failed the new 42-repair gate, as expected. The [current engine](v2-recorded.json) recovered each of the following cases. All other rows were identical.
+
+| Case | Before | After | False passes |
+|---|---:|---:|---:|
+| Text replacement | 0/3 | 3/3 | 0 |
+| Translation fixture | 0/3 | 3/3 | 0 |
+| Scope move | 0/3 | 3/3 | 0 |
+
+Each paired case gets fresh opaque DOM IDs. The click marker is independent of those IDs. For 45 scenarios the original control is captured on two known-good renders with the same ID. The three ID-rename cases and six test-ID cases do not rely on a recorded key. Run `python3 benchmarks/summarize.py benchmarks/v2-recorded.json` for the complete category breakdown.
+
+The translation fixture replaces several unrelated labels with “Guardar”. The text-edit fixture uses “Archive”. These are deliberately arbitrary strings. The oracle verifies control continuity only. It provides no evidence of translation accuracy or unchanged business intent. IDs reused for different actions can mislead a repair. No inference about production precision follows from this synthetic result.

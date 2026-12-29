@@ -8,7 +8,7 @@ export type Fingerprint = {
   evidenceVersion: 1; identity: Identity; recordedAt: string;
   visible: boolean; enabled: boolean; siblingIndex: number;
   visualRegion: string; attributeHashes: Record<string, string>;
-  context?: TreeContext;
+  context?: TreeContext; trustedIdHash?: string;
 };
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -22,12 +22,26 @@ export function saveFingerprint(directory: string, selector: string, fingerprint
   return path;
 }
 
-export function loadFingerprint(directory: string, selector: string): Fingerprint | undefined {
+export function fingerprintHistory(directory: string, selector: string): Fingerprint[] {
   const path = join(directory, digest(selector) + '.json');
-  if (!existsSync(path)) return undefined;
+  if (!existsSync(path)) return [];
   const record = JSON.parse(readFileSync(path, 'utf8'));
   if (record.evidenceVersion !== 1 || !Array.isArray(record.history)) throw new Error('Invalid fingerprint schema.');
-  return record.history.at(-1);
+  return record.history;
+}
+
+export function loadFingerprint(directory: string, selector: string): Fingerprint | undefined {
+  return fingerprintHistory(directory, selector).at(-1);
+}
+
+export function stableIds(history: Fingerprint[]) {
+  const [a, b] = history.slice(-2);
+  if (!a?.trustedIdHash || a.trustedIdHash !== b?.trustedIdHash ||
+      a.attributeHashes.elementId !== a.trustedIdHash || b.attributeHashes.elementId !== b.trustedIdHash ||
+      a.recordedAt === b.recordedAt || !a.visible || !b.visible || !a.enabled || !b.enabled ||
+      a.identity.testId || b.identity.testId || !b.identity.role || !b.identity.name ||
+      JSON.stringify(a.identity) !== JSON.stringify(b.identity)) return;
+  return [a.trustedIdHash, b.trustedIdHash];
 }
 
 export function classify(failure: RepairRequest['failure'], samples: TemporalSample[] = [],

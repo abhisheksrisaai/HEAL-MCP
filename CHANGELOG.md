@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in stable DOM identity from two consistent recordings, live ID rechecks, additive MCP evidence fields and a paired browser benchmark. Keep the original no-history results separate.
+
 - Verify offscreen iframe controls and remounted virtual rows with opt-in effect probes. Resolve exact CSS-hidden twins using live visibility. Carry visibility into edits and refuse static edits for virtual remounts.
 - Raise the browser benchmark floor to 33 correct actions and 12 safe stops in 54 cases, with zero false passes required.
 
