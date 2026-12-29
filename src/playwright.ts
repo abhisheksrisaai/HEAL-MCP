@@ -383,14 +383,32 @@ async function inspectFailure(root: Root, options: LocatorCheck, scanning = fals
         matchingScopes.push(scope);
       }
     }
-    if (!visibleOnly && chosen.captureTier !== 2 && matchingScopes.length !== 1) {
+    // Nested matching scopes (a wrapper element and the section inside it) are one
+    // logical region. The label may sit in an inner title section while the control
+    // lives in the outer one, so keep the outermost match; element uniqueness is
+    // still enforced by the resolution count below. Sibling scopes with the same
+    // label remain ambiguous and still refuse.
+    let uniqueScopes = matchingScopes;
+    if (matchingScopes.length > 1) {
+      const handles = await Promise.all(matchingScopes.map((scope) => scope.elementHandle()));
+      uniqueScopes = [];
+      for (const [index, scope] of matchingScopes.entries()) {
+        const handle = handles[index];
+        const contained = handle
+          ? await Promise.all(handles.map(async (other, otherIndex) => otherIndex !== index && !!other
+            && await other.evaluate((el, containedEl) => el !== containedEl && el.contains(containedEl), handle)))
+          : [];
+        if (!contained.some(Boolean)) uniqueScopes.push(scope);
+      }
+    }
+    if (!visibleOnly && chosen.captureTier !== 2 && uniqueScopes.length !== 1) {
       return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
     }
     // Re-resolve across all matching rows at action time. Never pin a responsive
     // choice to the nth row, which could silently change during a layout shift.
     const scope = visibleOnly
       ? scopes.filter({ has: root.locator(scopeLabelSelector).and(root.getByText(chosen.scope as string, {exact:true})) })
-      : chosen.captureTier === 2 ? root.locator('body') : matchingScopes[0];
+      : chosen.captureTier === 2 ? root.locator('body') : uniqueScopes[0];
     const byTestId = (base: Root | Locator, value: string) =>
       base.locator('[' + config.testIdAttribute + '=' + JSON.stringify(value) + ']');
     const resolved = chosen.testId
