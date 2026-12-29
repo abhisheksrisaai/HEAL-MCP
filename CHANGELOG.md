@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verify offscreen iframe controls and remounted virtual rows with opt-in effect probes. Resolve exact CSS-hidden twins using live visibility. Carry visibility into edits and refuse static edits for virtual remounts.
+- Raise the browser benchmark floor to 33 correct actions and 12 safe stops in 54 cases, with zero false passes required.
+
 ## [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.3.0)
 
 - Record scoped fingerprints and compare page-wide assignments, with temporal refusals, optional whole-page fallback, bounded virtualization and explicit effect probes.

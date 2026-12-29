@@ -40,6 +40,8 @@ The command prints per-case results and fails if heal-mcp produces a false pass,
 
 Run `HEAL_V2_OUTPUT=benchmarks/v2.json npm run benchmark:v2` and `python3 benchmarks/summarize.py benchmarks/v2.json` after installing Chromium and npm dependencies. Three deterministic label/order variants per category. Precision counts correct clicks among attempted actions. Recall uses fixable cases. Safe stops include six engine refusals and six blocked actions (hidden or disabled). Dashes indicate no denominator. These synthetic results do not predict field precision.
 
+On current main, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 in [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.3.0/benchmarks/v2.json). Two iframe, three virtualized and three responsive cases now pass. All eight ran the expected action. The 54 scenarios, click oracle, scoring thresholds and refusal cases are unchanged.
+
 | Category | Repairs | Safe stops | Misses | False passes | Precision | Recall | Miss rate |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | aria-divergence | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
@@ -49,8 +51,8 @@ Run `HEAL_V2_OUTPUT=benchmarks/v2.json npm run benchmark:v2` and `python3 benchm
 | duplicates | 0 | 3 | 0 | 0 | — | — | — |
 | hidden | 0 | 3 | 0 | 0 | — | — | — |
 | id-rename | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
-| iframe | 1 | 0 | 2 | 0 | 100.0% | 33.3% | 66.7% |
-| responsive | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
+| iframe | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| responsive | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
 | role-change | 0 | 3 | 0 | 0 | — | — | — |
 | scope-move | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
 | shadow | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
@@ -59,5 +61,5 @@ Run `HEAL_V2_OUTPUT=benchmarks/v2.json npm run benchmark:v2` and `python3 benchm
 | text-edit | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
 | translation | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
 | unicode | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
-| virtualized | 0 | 0 | 3 | 0 | — | 0.0% | 100.0% |
-| Total | 25 | 12 | 17 | 0 | 100.0% | 59.5% | 40.5% |
+| virtualized | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
+| Total | 33 | 12 | 9 | 0 | 100.0% | 78.6% | 21.4% |

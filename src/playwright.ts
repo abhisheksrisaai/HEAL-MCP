@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { errors, test as base, type Frame, type Locator, type Page } from '@playwright/test';
 import { normalize, proposeRepair, type Candidate, type Identity, type RepairRequest } from './heal_mcp/repair';
 import { preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
-import { contextOf, enumerate } from './browser-capture';
+import { contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
 
 type Root = Page | Frame;
 type Role = Parameters<Page['getByRole']>[0];
@@ -202,12 +202,27 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const evidence: RepairRequest = { failure, knownTarget: target, candidates, evidenceVersion: 1, temporal, failureHistory: history };
   const mode = options.healMode ?? config.healMode;
   const presets = { conservative: { threshold: 0.98, margin: 0.25 }, balanced: { threshold: config.threshold, margin: config.margin }, aggressive: { threshold: 0.85, margin: 0.1 } };
-  let repair = proposeRepair({
+  const request = {
     ...evidence, matchingConfig: candidates.some((item) => item.captureTier === 2)
       ? { threshold: Math.max(config.tier2Threshold, presets[mode as keyof typeof presets].threshold),
           margin: Math.max(config.tier2Margin, presets[mode as keyof typeof presets].margin) }
       : presets[mode as keyof typeof presets],
-  });
+  };
+  let repair = proposeRepair(request);
+  let visibleOnly = false;
+  if (repair.status === 'refused' && repair.reason === 'ambiguous_target' &&
+      !options.virtualizedSelector && repair.confidence === 1 && !target.testId) {
+    const tied = repair.evidence.filter(item => item.score === 1).map(item => item.candidateId);
+    const twin = await responsiveTwin(captured.entries, tied);
+    if (twin) {
+      const eligible = candidates.filter(c => !tied.includes(c.id) || c.id === twin.candidate.id);
+      const retry = proposeRepair({...request, candidates: eligible});
+      if (retry.status === 'proposed' && retry.candidateId === twin.candidate.id) {
+        visibleOnly = true;
+        repair = {...retry, evidence: repair.evidence};
+      }
+    }
+  }
   if (repair.status === 'proposed' && existsSync(config.reviewMemory)) {
     const id = repair.candidateId;
     const chosen = candidates.find(item => item.id === id)!;
@@ -222,10 +237,46 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
   const preference = baseline ? preferredLocator(JSON.parse(readFileSync(
     resolve(fingerprintDirectory, digest(originalSelector) + '.json'), 'utf8')).history) : undefined;
   let visualRegion: string | undefined;
-  const verification = await verifyInBrowser();
-  return { originalSelector, visualRegion, findings: captured.findings, preference, scopeSelector, evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
+  const selectedId = repair.status === 'proposed' ? repair.candidateId : undefined;
+  const selected = captured.entries.find(item => item.candidate.id === selectedId);
+  const list = options.virtualizedSelector && selected?.position && options.verifyEffect
+    ? root.locator(options.virtualizedSelector) : undefined;
+  let verification: EffectVerification;
+  if (list && await list.count() !== 1) {
+    verification = {status:'unverified', tier:'proposed', reason:'scope_not_unique'};
+  } else if (list && selected?.position) {
+    const initial = await list.evaluate(node => node.scrollTop);
+    try {
+      await scrollList(list, selected.position.top);
+      verification = await verifyInBrowser();
+    } finally {
+      if (await list.count() === 1) await scrollList(list, initial);
+    }
+  } else {
+    verification = await verifyInBrowser();
+  }
+  return { originalSelector, visibleOnly, ...(list ? { requiresRemount: true } : {}),
+    visualRegion, findings: captured.findings, preference, scopeSelector,
+    evidenceVersion: 1, evidence, repair, verification, temporal, ...classification,
     captureTier: candidates.some((item) => item.captureTier === 2) ? 2 : 1,
     limitations: captured.limitations, traversal: captured.traversal };
+
+  async function stillSelected(element: Locator) {
+    if (visibleOnly) {
+      return selected && await element.count() === 1 && await element.evaluate((node, key) =>
+        Reflect.get(node, Symbol.for('heal-mcp-capture-id')) === key, selected.nodeKey);
+    }
+    if (list && selected?.position && options.virtualizedSelector) {
+      const current = await virtualPosition(element, options.virtualizedSelector);
+      if (current?.key !== selected.position.key || await element.and(selected.locator).count() !== 1) return false;
+      const { role, name } = selected.candidate;
+      if (role && name) {
+        const semantic = list.getByRole(role as Role, { name, exact: true });
+        return await element.and(semantic).count() === 1;
+      }
+    }
+    return true;
+  }
 
   async function verifyInBrowser(): Promise<EffectVerification> {
     if (repair.status !== 'proposed') return { status: 'not_proposed', tier: 'proposed' };
@@ -243,19 +294,26 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
         matchingScopes.push(scope);
       }
     }
-    if (chosen.captureTier !== 2 && matchingScopes.length !== 1) return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
-    const scope = chosen.captureTier === 2 ? root.locator('body') : matchingScopes[0];
+    if (!visibleOnly && chosen.captureTier !== 2 && matchingScopes.length !== 1) {
+      return { status: 'unverified', tier: 'proposed', reason: 'scope_not_unique' };
+    }
+    // Re-resolve across all matching rows at action time. Never pin a responsive
+    // choice to the nth row, which could silently change during a layout shift.
+    const scope = visibleOnly
+      ? scopes.filter({ has: root.locator(scopeLabelSelector).and(root.getByText(chosen.scope as string, {exact:true})) })
+      : chosen.captureTier === 2 ? root.locator('body') : matchingScopes[0];
     const byTestId = (base: Root | Locator, value: string) =>
       base.locator('[' + config.testIdAttribute + '=' + JSON.stringify(value) + ']');
-    const element = chosen.testId
+    const resolved = chosen.testId
       ? byTestId(scope, chosen.testId)
       : chosen.role && chosen.name !== undefined
         ? scope.getByRole(chosen.role as Role, { name: chosen.name, exact: true, includeHidden: true })
         : null;
+    const element = visibleOnly ? resolved?.filter({visible:true}) : resolved;
     if (chosen.testId && await byTestId(root, chosen.testId).count() !== 1) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
-    if (!element || await element.count() !== 1) {
+    if (!element || await element.count() !== 1 || !await stillSelected(element)) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
     if (!(await element.isVisible())) return { status: 'unverified', tier: 'proposed', reason: 'locator_hidden' };
@@ -264,6 +322,15 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       return (rect.x < innerWidth / 2 ? 'left' : 'right') + (rect.y < innerHeight / 2 ? '-top' : '-bottom');
     });
     if (!(await element.isEnabled())) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'disabled' };
+    const childFrame = 'parentFrame' in root && root.parentFrame();
+    if (options.verifyEffect && (list || childFrame)) {
+      try {
+        await element.scrollIntoViewIfNeeded({timeout:config.scrollTimeoutMs});
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+        return {status:'matched_in_browser', tier:'matched_in_browser', reason:'unstable'};
+      }
+    }
     const first = await element.boundingBox();
     await new Promise((resolve) => setTimeout(resolve, 50));
     const second = await element.boundingBox();
@@ -283,6 +350,18 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       return hit === node || (hit !== null && node.contains(hit));
     });
     if (!unobscured) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
+    if (childFrame && options.verifyEffect) {
+      // The frame's own hit test cannot see overlays in its parent document.
+      try {
+        await element.click({ trial: true, timeout: config.scrollTimeoutMs });
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+        return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
+      }
+    }
+    if (!await stillSelected(element)) {
+      return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
+    }
     // The opt-in callback owns the action and its effect assertion. HEAL-MCP never clicks.
     if (options.verifyEffect && await options.verifyEffect(element)) return { status: 'effect_verified', tier: 'effect_verified' };
     return { status: 'action_ready', tier: 'action_ready' };

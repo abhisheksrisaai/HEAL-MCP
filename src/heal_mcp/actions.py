@@ -34,10 +34,11 @@ def locator_expression(report: dict, receiver: str) -> str:
         raise ValueError("Scope-chain codemods require an explicit reviewed scope selector.")
     if not scope or not chosen.get("role") or not chosen.get("name") or not report.get("scopeSelector"):
         raise ValueError("Scoped codemod requires role, name, scope, and scopeSelector.")
+    visibility = ".filter({ visible: true })" if report.get("visibleOnly") else ""
     return (
         f"{receiver}.locator({json.dumps(report['scopeSelector'])})"
         f".filter({{ has: {receiver}.getByText({json.dumps(scope)}, {{ exact: true }}) }})"
-        f".getByRole({json.dumps(chosen['role'])}, {{ name: {json.dumps(chosen['name'])}, exact: true }})"
+        f".getByRole({json.dumps(chosen['role'])}, {{ name: {json.dumps(chosen['name'])}, exact: true }}){visibility}"
     )
 
 
@@ -59,6 +60,8 @@ def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier
     tier = report.get("verification", {}).get("tier") or report.get("verification", {}).get("status")
     if report.get("repair", {}).get("status") != "proposed" or TIERS.get(tier, 0) < TIERS[minimum_tier]:
         raise ValueError("Browser verification at the required tier is mandatory.")
+    if report.get("requiresRemount"):
+        raise ValueError("Virtualized target requires a live scroll and re-verification.")
     if report.get("applicable") is False or report.get("conflicts"):
         raise ValueError("Conflicting page assignments cannot be applied.")
     root = project.resolve(strict=True)

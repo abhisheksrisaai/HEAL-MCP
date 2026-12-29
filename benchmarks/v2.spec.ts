@@ -63,5 +63,7 @@ test('v2 independent browser action oracle', async ({page, heal}, info) => {
     counts[row.outcome] = (counts[row.outcome] ?? 0) + 1; return counts;
   },{})));
   expect(rows).toHaveLength(54);
+  expect(rows.filter(row => row.outcome === 'correct_repair').length).toBeGreaterThanOrEqual(33);
+  expect(rows.filter(row => row.outcome === 'correct_refusal')).toHaveLength(12);
   expect(rows.filter(row => row.outcome === 'false_pass')).toEqual([]);
 });

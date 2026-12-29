@@ -35,13 +35,45 @@ export async function contextOf(element: Locator, scopeLabelSelector: string) {
   }, scopeLabelSelector);
 }
 
+// This key only links repeated observations. It never contributes to identity scoring.
+// Keep the DOM id out of persisted reports.
+export async function virtualPosition(element: Locator, selector: string) {
+  return element.evaluate((node, selector) => {
+    const list = node.closest(selector);
+    if (!list || !node.id || document.querySelectorAll('#' + CSS.escape(node.id)).length !== 1) return;
+    const rect = node.getBoundingClientRect();
+    const outer = list.getBoundingClientRect();
+    return { id: node.id, top: list.scrollTop,
+      x: rect.x - outer.x + list.scrollLeft, y: rect.y - outer.y + list.scrollTop };
+  }, selector).then(position => {
+    if (!position) return;
+    const {top, ...key} = position;
+    return {top, key: digest(JSON.stringify(key))};
+  });
+}
+
+type Entry = {
+  candidate: Candidate;
+  locator: Locator;
+  nodeKey: string;
+  position?: {top: number; key: string};
+};
+
+export async function scrollList(list: Locator, top: number) {
+  await list.evaluate(async (node, top) => {
+    node.scrollTop = top;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }, top);
+}
+
 export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier: 1 | 2) {
-  const entries: { candidate: Candidate; locator: Locator }[] = [];
+  const entries: Entry[] = [];
   const findings: { type: string; candidateId: string }[] = [];
   const names = new Map<string,string>();
   const limitations = [{ type: 'closed_shadow_unobservable', detail: 'Closed shadow roots cannot be inspected or excluded by this capture.' }];
   const seen = new Set<string>();
   const scrollContainers = options.virtualizedSelector ? await root.locator(options.virtualizedSelector).all() : [];
+  const lastSeen = new Map<string, number>();
   const positions = await Promise.all(scrollContainers.map((container) => container.evaluate((node) => node.scrollTop)));
   const deadline = Date.now() + options.scrollTimeoutMs;
   const passes = scrollContainers.length ? options.scrollSteps + 1 : 1;
@@ -61,14 +93,23 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
           const context = await contextOf(element, options.scopeLabelSelector);
           const scopeName = labels.length === 1 ? labels[0].trim() : context.ancestors;
           const identity = { role, name, scope: scopeName, testId: testId ?? undefined };
-          // Physical duplicates remain separate; only repeat observations of the same DOM node are deduplicated.
+          // Track physical nodes independently of semantic identity, including lookalikes.
           const nodeKey = await element.evaluate((node, identifier) => {
             const key = Symbol.for('heal-mcp-capture-id');
             const item = node as unknown as Element & { [key: symbol]: string };
             item[key] ??= identifier;
             return item[key];
           }, randomUUID());
-          const observationKey = nodeKey + digest(JSON.stringify(identity));
+          const position = options.virtualizedSelector && scrollContainers.length === 1
+            ? await virtualPosition(element, options.virtualizedSelector) : undefined;
+          const identityKey = digest(JSON.stringify(identity));
+          if (position) {
+            const key = position.key + identityKey;
+            const previous = lastSeen.get(key);
+            lastSeen.set(key, pass);
+            if (previous === pass - 1) continue;
+          }
+          const observationKey = (position?.key ?? '') + nodeKey + identityKey;
           if (seen.has(observationKey)) continue;
           seen.add(observationKey);
           const candidateId = String(entries.length + 1);
@@ -81,7 +122,7 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
             const text = node.textContent?.trim();
             return Boolean(label && text && label !== text);
           })) findings.push({type:'label_divergence', candidateId});
-          entries.push({ locator: element, candidate: {
+          entries.push({ locator: element, nodeKey, position, candidate: {
             ...identity, id: String(entries.length + 1), captureTier: tier,
             observedAbsent: testId === null ? ['testId'] : [],
             context: { ...context, container: ['frame:' + digest(root.url()), ...context.container] },
@@ -89,18 +130,35 @@ export async function enumerate(root: CaptureRoot, options: CaptureOptions, tier
         }
       }
       if (pass === passes - 1 || Date.now() >= deadline) break;
-      for (const container of scrollContainers) await container.evaluate((node) => {
-        node.scrollTop += node.clientHeight;
-        node.dispatchEvent(new Event('scroll'));
-      });
-      await new Promise((done) => setTimeout(done, 16));
+      let moved = false;
+      for (const container of scrollContainers) {
+        const next = await container.evaluate(node => Math.min(node.scrollTop + node.clientHeight,
+          node.scrollHeight - node.clientHeight));
+        if (next <= await container.evaluate(node => node.scrollTop)) continue;
+        await scrollList(container, next);
+        moved = true;
+      }
+      if (!moved) break;
     }
   } finally {
-    for (let index = 0; index < scrollContainers.length; index++) {
-      await scrollContainers[index].evaluate((node, top) => {
-        node.scrollTop = top; node.dispatchEvent(new Event('scroll'));
-      }, positions[index]);
-    }
+    for (const [index, container] of scrollContainers.entries()) await scrollList(container, positions[index]);
   }
   return { entries, findings, limitations, traversal: { bounded: true, maxPasses: passes, deadlineReached: Date.now() >= deadline } };
+}
+
+// Only exact semantic twins can be separated by display state. A disabled,
+// covered, transparent or merely offscreen rival is still a competitor.
+export async function responsiveTwin(entries: Entry[], ids: string[]) {
+  const tied = entries.filter(entry => ids.includes(entry.candidate.id));
+  const first = tied[0]?.candidate;
+  if (tied.length < 2 || !first?.role || !first.name || typeof first.scope !== 'string' || !first.scope ||
+      tied.some(({candidate: c}) => c.testId || c.captureTier !== 1 ||
+        c.role !== first.role || c.name !== first.name || c.scope !== first.scope)) return;
+  const visible: Entry[] = [];
+  for (const entry of tied) {
+    if (await entry.locator.isVisible()) visible.push(entry);
+    else if (!await entry.locator.evaluate(node =>
+      !node.hasAttribute('hidden') && getComputedStyle(node).display === 'none')) return;
+  }
+  if (visible.length === 1) return visible[0];
 }

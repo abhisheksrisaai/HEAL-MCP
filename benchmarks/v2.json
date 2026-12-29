@@ -254,38 +254,38 @@
   {
     "category": "iframe",
     "seed": 1,
-    "outcome": "missed_repair",
-    "reason": "matched_in_browser"
-  },
-  {
-    "category": "iframe",
-    "seed": 2,
     "outcome": "correct_repair",
     "reason": "effect_verified"
   },
   {
     "category": "iframe",
+    "seed": 2,
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
+  },
+  {
+    "category": "iframe",
     "seed": 3,
-    "outcome": "missed_repair",
-    "reason": "matched_in_browser"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "virtualized",
     "seed": 1,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "virtualized",
     "seed": 2,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "virtualized",
     "seed": 3,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "aria-divergence",
@@ -308,19 +308,19 @@
   {
     "category": "responsive",
     "seed": 1,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "responsive",
     "seed": 2,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   },
   {
     "category": "responsive",
     "seed": 3,
-    "outcome": "missed_repair",
-    "reason": "ambiguous_target"
+    "outcome": "correct_repair",
+    "reason": "effect_verified"
   }
 ]

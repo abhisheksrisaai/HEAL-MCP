@@ -60,3 +60,9 @@ The in-memory return value retains the original selector and captured attributes
 ## 0.3.0 artifact gate
 
 Both distributions passed strict Twine checks and separate clean Python 3.11 installs. The wheel metadata matched README.md. With only Node on PATH, dead HTTP proxies and 40 warm proposal calls per install, the wheel measured 0.729/0.989 ms median/p95 and the source install measured 0.728/0.956 ms. Listing, diagnosis, refusal, proposal and CLI parity passed for each. The tag workflow now triggers Trusted Publishing and attaches the same build to GitHub after upload. These are local checks, not proof of publication.
+
+## Post-0.3.0 recall checkpoint
+
+Reran the unchanged 54-case baseline on 604913e. Its per-case JSON matched the published 25 repairs, 12 safe stops, 17 misses and zero false passes. Recovered two iframe, three virtualized and three responsive actions. The full suite and three additional runs produced identical case records (33/12/9/0). Three text edits, three translation scenarios and three scope moves lack sufficient independent identity evidence. Scoring thresholds and scenarios remain unchanged.
+
+Playwright 49 → 56, Python 23 → 24, scoring 2 → 2. No skips. Core 11/3/2/0 and the offline comparison's HEAL-MCP lane 5/3/2/0 were unchanged. Typecheck, compilation, strict distribution checks, 24 installed-wheel Python tests and the Node-only MCP probe passed locally. This is a source checkpoint, with no PyPI version change.

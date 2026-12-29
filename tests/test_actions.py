@@ -123,3 +123,17 @@ class ActionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Rejected"):
                 apply_report(report(), root, dry_run=False, review_memory=memory)
             self.assertIn("#old", file.read_text())
+
+    def test_runtime_conditions_are_not_dropped_in_source_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "test.ts"
+            file.write_text('page.locator("#old")')
+            data = report()
+            data["repair"]["evidence"][0]["matches"] = ["role", "scope", "name"]
+            data["visibleOnly"] = True
+            self.assertIn(".filter({ visible: true })", apply_report(data, root)["diff"])
+            data["requiresRemount"] = True
+            with self.assertRaisesRegex(ValueError, "live scroll"):
+                apply_report(data, root, dry_run=False)
+            self.assertEqual(file.read_text(), 'page.locator("#old")')
