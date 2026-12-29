@@ -6,6 +6,7 @@ import { normalize, proposeRepair, type Candidate, type Identity, type RepairReq
 import { fingerprintHistory, anchorStatus, preferredLocator, alignTrees, classify, digest, failureHistory, loadFingerprint, matchesPattern, saveFingerprint, type TemporalSample } from './heal_mcp/capture';
 import { uniqueIdHash, contextOf, enumerate, responsiveTwin, scrollList, virtualPosition } from './browser-capture';
 
+type ClickPosition = { x: number; y: number };
 type Root = Page | Frame;
 type Role = Parameters<Page['getByRole']>[0];
 type LocatorCheck = {
@@ -27,14 +28,14 @@ type LocatorCheck = {
   tier2?: boolean;
   virtualizedSelector?: string;
   screenshot?: boolean;
-  verifyEffect?: (locator: Locator) => Promise<boolean>;
+  verifyEffect?: (locator: Locator, position?: ClickPosition) => Promise<boolean>;
 };
 type BrowserVerification =
   | { status: 'not_proposed'; tier: 'proposed' }
   | { status: 'unverified'; tier: 'proposed'; reason: 'scope_not_unique' | 'locator_not_unique' | 'locator_hidden' }
   | { status: 'matched_in_browser'; tier: 'matched_in_browser'; reason: 'disabled' | 'unstable' | 'obscured' }
-  | { status: 'action_ready'; tier: 'action_ready' };
-type EffectVerification = BrowserVerification | { status: 'effect_verified'; tier: 'effect_verified' };
+  | { status: 'action_ready'; tier: 'action_ready'; position?: ClickPosition };
+type EffectVerification = BrowserVerification | { status: 'effect_verified'; tier: 'effect_verified'; position?: ClickPosition };
 
 const interactive = 'button,input,select,textarea,a[href],[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="combobox"],[role="switch"]';
 
@@ -93,7 +94,33 @@ function accessibleIdentity(snapshot: string): { role?: string; name?: string } 
   return { role: match?.[1], name: match?.[2] };
 }
 
-async function inspectFailure(root: Root, options: LocatorCheck) {
+// Playwright click positions are relative to the padding box, not the viewport.
+async function clickPoint(element: Locator) {
+  return element.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    function hitsTarget(x: number, y: number): boolean {
+      let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot && hit !== node) {
+        const nested = hit.shadowRoot.elementFromPoint(x, y);
+        if (!nested || nested === hit) break;
+        hit = nested;
+      }
+      return hit === node || (hit !== null && node.contains(hit));
+    }
+    if (hitsTarget(rect.left + rect.width / 2, rect.top + rect.height / 2)) return 'center' as const;
+    const fractions = [0.5, 0.25, 0.75, 0.1, 0.9];
+    for (const fy of fractions) for (const fx of fractions) {
+      const x = Math.floor(node.clientWidth * fx);
+      const y = Math.floor(node.clientHeight * fy);
+      if (x > 0 && y > 0 && hitsTarget(rect.left + node.clientLeft + x, rect.top + node.clientTop + y)) {
+        return {x, y};
+      }
+    }
+    return null;
+  });
+}
+
+async function inspectFailure(root: Root, options: LocatorCheck, scanning = false) {
   const { scopeSelector, scopeLabelSelector, originalSelector } = options;
   const config = fixtureConfig();
   const fingerprintDirectory = options.fingerprintDirectory ?? config.fingerprintDirectory;
@@ -341,7 +368,11 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     });
     if (!(await element.isEnabled())) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'disabled' };
     const childFrame = 'parentFrame' in root && root.parentFrame();
-    if (options.verifyEffect && (list || childFrame)) {
+    const offscreen = !scanning && !list && await element.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth;
+    });
+    if (offscreen || (options.verifyEffect && (list || childFrame))) {
       try {
         await element.scrollIntoViewIfNeeded({timeout:config.scrollTimeoutMs});
       } catch (error) {
@@ -355,23 +386,13 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
     if (!first || !second || Object.keys(first).some((key) => first[key as keyof typeof first] !== second[key as keyof typeof second])) {
       return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'unstable' };
     }
-    const unobscured = await element.evaluate((node) => {
-      const bounds = node.getBoundingClientRect();
-      const x = bounds.left + bounds.width / 2;
-      const y = bounds.top + bounds.height / 2;
-      let hit = document.elementFromPoint(x, y);
-      while (hit?.shadowRoot && hit !== node) {
-        const nested = hit.shadowRoot.elementFromPoint(x, y);
-        if (!nested || nested === hit) break;
-        hit = nested;
-      }
-      return hit === node || (hit !== null && node.contains(hit));
-    });
-    if (!unobscured) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
-    if (childFrame && options.verifyEffect) {
-      // The frame's own hit test cannot see overlays in its parent document.
+    const point = await clickPoint(element);
+    if (!point) return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
+    const position = point === 'center' ? undefined : point;
+    // Validate alternate offsets and parent-frame overlays without dispatching a click.
+    if (position || childFrame) {
       try {
-        await element.click({ trial: true, timeout: config.scrollTimeoutMs });
+        await element.click({ trial: true, position, timeout: config.scrollTimeoutMs });
       } catch (error) {
         if (!(error instanceof errors.TimeoutError)) throw error;
         return { status: 'matched_in_browser', tier: 'matched_in_browser', reason: 'obscured' };
@@ -381,8 +402,11 @@ async function inspectFailure(root: Root, options: LocatorCheck) {
       return { status: 'unverified', tier: 'proposed', reason: 'locator_not_unique' };
     }
     // The opt-in callback owns the action and its effect assertion. HEAL-MCP never clicks.
-    if (options.verifyEffect && await options.verifyEffect(element)) return { status: 'effect_verified', tier: 'effect_verified' };
-    return { status: 'action_ready', tier: 'action_ready' };
+    const offset = position ? {position} : {};
+    if (options.verifyEffect && await options.verifyEffect(element, position)) {
+      return { status: 'effect_verified', tier: 'effect_verified', ...offset };
+    }
+    return { status: 'action_ready', tier: 'action_ready', ...offset };
   }
 }
 
@@ -407,7 +431,7 @@ export const test = base.extend<{
         if (options.some((item) => item.verifyEffect)) throw new Error('Scan cannot execute effect probes.');
         const checks = [];
         for (const item of options) {
-          const report = await inspectFailure(item.root ?? page, { ...item, testName: item.testName ?? testInfo.titlePath.join(' / '), record: false });
+          const report = await inspectFailure(item.root ?? page, { ...item, testName: item.testName ?? testInfo.titlePath.join(' / '), record: false }, true);
           checks.push({ locatorId: digest(item.originalSelector), report: report && safeReport(report) });
         }
         return { source: 'live_capture', checks };

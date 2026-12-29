@@ -62,6 +62,8 @@ def apply_report(report: dict, project: Path, dry_run: bool = True, minimum_tier
         raise ValueError("Browser verification at the required tier is mandatory.")
     if report.get("evidence", {}).get("stableIdHistory") is not None:
         raise ValueError("A hashed DOM identity requires live verification. Review the edit manually.")
+    if report.get("verification", {}).get("position") is not None:
+        raise ValueError("An alternate click position requires live verification.")
     if report.get("requiresRemount"):
         raise ValueError("Virtualized target requires a live scroll and re-verification.")
     if report.get("applicable") is False or report.get("conflicts"):

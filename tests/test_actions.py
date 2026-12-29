@@ -144,3 +144,11 @@ class ActionsTests(unittest.TestCase):
             evidence["evidence"]["stableIdHistory"] = ["a"*64, "a"*64]
             with self.assertRaisesRegex(ValueError, "live verification"):
                 apply_report(evidence, Path(directory), dry_run=False)
+
+class PositionTests(unittest.TestCase):
+    def test_static_edit_cannot_discard_click_position(self):
+        evidence = report()
+        evidence["verification"]["position"] = {"x": 7, "y": 6}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "alternate click position"):
+                apply_report(evidence, Path(directory), dry_run=False)

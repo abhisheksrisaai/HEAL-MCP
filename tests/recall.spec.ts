@@ -93,3 +93,41 @@ test('missing names and scopes cannot be inferred from a remaining row or action
     expect(report?.repair.status).toBe('refused');
   }
 });
+
+test('a covered center uses a verified padding-box position without clicking the overlay', async ({page,heal}) => {
+  await page.setContent(row('style="width:200px;height:50px;border:6px solid" onclick="this.dataset.hit=1"') +
+    '<button id="decoy" style="position:absolute;width:100px;height:50px" onclick="this.dataset.hit=1">Other</button>');
+  await page.locator('section button').evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    Object.assign(document.getElementById('decoy')!.style, {left:rect.x+50+'px',top:rect.y+'px'});
+  });
+  const preview = await heal.checkLocator(options);
+  expect(preview?.verification).toMatchObject({tier:'action_ready',position:{x:expect.any(Number)}});
+  await expect(page.locator('[data-hit]')).toHaveCount(0);
+  const result = await heal.checkLocator({...options,verifyEffect:async (locator,position) => {
+    expect(position).toBeDefined();
+    await locator.click({position,timeout:1000});
+    return await locator.getAttribute('data-hit') === '1';
+  }});
+  expect(result?.verification.tier).toBe('effect_verified');
+  await expect(page.locator('#decoy')).not.toHaveAttribute('data-hit','1');
+});
+
+test('a fully covered control never invokes the effect probe', async ({page,heal}) => {
+  await page.setContent(row() + '<div style="position:fixed;inset:0;z-index:5"></div>');
+  const report = await heal.checkLocator({...options, verifyEffect:async () => {
+    throw new Error('covered target');
+  }});
+  expect(report?.verification).toMatchObject({tier:'matched_in_browser',reason:'obscured'});
+});
+
+test('an offscreen control scrolls into view before actionability verification', async ({page,heal}) => {
+  await page.setContent('<div style="height:150vh"></div>'+row('onclick="this.dataset.hit=1"'));
+  await heal.scan([options]);
+  expect(await page.evaluate(()=>scrollY)).toBe(0);
+  const result = await heal.checkLocator({...options, verifyEffect:async (locator,position) => {
+    await locator.click({position});
+    return await locator.getAttribute('data-hit') === '1';
+  }});
+  expect(result?.verification.tier).toBe('effect_verified');
+});
