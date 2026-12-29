@@ -8,6 +8,10 @@ For example, two product rows can both contain an **Add to cart** button. Either
 
 ![HEAL-MCP rejects the bike-light decoy and verifies the backpack button in the browser.](https://raw.githubusercontent.com/abhisheksrisaai/HEAL-MCP/main/docs/assets/backpack-decoy.gif)
 
+## What changed in 0.5.0
+
+Recorded stable DOM identity now works through the Playwright fixture on real apps, not only in the synthetic benchmark: fixture scoring no longer gives ID-less competitors hypothetical credit for the recorded ID, recordings compare normalized identities across scope representations, and reports expose anchor diagnostics (`anchor`, `anchorReason`, `healMode`, matching settings). On the pinned Vue TodoMVC regression trial, recall with recorded IDs rises from 1/3 to 2/3 repairable cases with zero false passes; simultaneous label-and-scope changes without a stable ID remain safely refused. The Playwright fixture is now bundled in the Python distribution (`heal-mcp init` vendors it into your project), and `heal-mcp trace <trace.zip>` replays captured HEAL evidence from Playwright traces offline. Benchmarks are preserved: core 11 repairs / 3 refusals / 2 misses / 0 false passes; v2 33 repairs without recorded IDs and 42 with them, 0 false passes. Confidence thresholds (0.85 / 0.15) are unchanged and no new runtime dependencies were added.
+
 ## What changed in 0.4.0
 
 HEAL-MCP can now follow a control through a label or scope change when your app gives it a persistent DOM ID. Opt in with `trustStableId: true` and record two known-good runs using `record: true`. For later checks, keep `trustStableId` enabled and omit `record`. The fixture rechecks the unique ID, role and either the name or innermost scope. Leave this option off for generated IDs or IDs reused for different operations.
@@ -23,7 +27,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install heal-mcp
 ```
 
-To upgrade an existing environment, run `python -m pip install --upgrade heal-mcp`. The published 0.4.0 fixture requires a [source checkout](https://github.com/abhisheksrisaai/HEAL-MCP/tree/v0.4.0). To try the bundled fixture and trace replay before release, run `python -m pip install .` from this checkout.
+To upgrade an existing environment, run `python -m pip install --upgrade heal-mcp`. The Playwright fixture is bundled with the installed package; run `heal-mcp init` to copy it into your project.
 
 Add the installed command to your MCP client's stdio configuration. Use an absolute path. On Windows the entry point is `.venv\Scripts\heal-mcp.exe`.
 

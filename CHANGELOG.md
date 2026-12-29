@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.5.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.5.0)
 
 - Fixed recorded-ID recovery when unrelated controls have no DOM ID. Unobserved and duplicate IDs remain uncertain. Equivalent string and single-level array scopes now agree across recordings.
 - Added anchor diagnostics and the active healing mode to fixture reports, plus a browser regression against Vue TodoMVC.
