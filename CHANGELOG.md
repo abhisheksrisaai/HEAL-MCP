@@ -2,10 +2,18 @@
 
 ## Unreleased
 
-- Add opt-in stable DOM identity from two consistent recordings, live ID rechecks, additive MCP evidence fields and a paired browser benchmark. Keep the original no-history results separate.
+## [0.4.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.4.0)
 
-- Verify offscreen iframe controls and remounted virtual rows with opt-in effect probes. Resolve exact CSS-hidden twins using live visibility. Carry visibility into edits and refuse static edits for virtual remounts.
-- Raise the browser benchmark floor to 33 correct actions and 12 safe stops in 54 cases, with zero false passes required.
+### Locator repair
+
+- Added opt-in `trustStableId` for applications with persistent DOM IDs. Two consistent, visible and enabled recordings can corroborate a renamed or moved control. The live check requires the same unique ID, unchanged role and either the prior name or innermost scope.
+- Added optional `stableIdHistory` and `domIdHash` fields to evidence v1. The default 0.85 confidence threshold and 0.15 margin are unchanged.
+- Added parent-frame obstruction checks, virtual row remount verification and live visibility checks for exact responsive duplicates. Generated edits retain visibility filters. Static edits refuse repairs that require remounting or a live ID hash check.
+
+### Verification and upgrade
+
+- In 54 synthetic browser cases, 33 of 42 fixable controls were recovered without history, up from 25 in 0.3.0. With recorded IDs, all 42 were recovered. Both runs had 12 safe stops and zero false passes. These results do not measure production accuracy.
+- Upgrade the Python package and the separate Playwright fixture checkout together. Existing payloads work without ID recording. Only enable recording for IDs that consistently identify the same operation.
 
 ## [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.3.0)
 

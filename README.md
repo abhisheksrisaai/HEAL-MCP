@@ -8,6 +8,12 @@ For example, two product rows can both contain an **Add to cart** button. Either
 
 ![HEAL-MCP rejects the bike-light decoy and verifies the backpack button in the browser.](https://raw.githubusercontent.com/abhisheksrisaai/HEAL-MCP/main/docs/assets/backpack-decoy.gif)
 
+## What changed in 0.4.0
+
+HEAL-MCP can now follow a control through a label or scope change when your app gives it a persistent DOM ID. Opt in with `trustStableId: true` and record two known-good runs using `record: true`. For later checks, keep `trustStableId` enabled and omit `record`. The fixture rechecks the unique ID, role and either the name or innermost scope. Leave this option off for generated IDs or IDs reused for different operations.
+
+Browser verification also handles offscreen iframe targets, remounted virtual rows and duplicate controls hidden by responsive layouts. The [setup guide](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/reliability.md) covers when each check applies.
+
 ## Quickstart
 
 Requires Python 3.11+ and Node.js 22.18+. The stdio server runs locally and needs no model API key, npm install, or browser installation.
@@ -16,6 +22,8 @@ Requires Python 3.11+ and Node.js 22.18+. The stdio server runs locally and need
 python3 -m venv .venv
 .venv/bin/python -m pip install heal-mcp
 ```
+
+To upgrade an existing environment, run `python -m pip install --upgrade heal-mcp`. If you use the optional Playwright fixture, update its separate source checkout to [v0.4.0](https://github.com/abhisheksrisaai/HEAL-MCP/tree/v0.4.0) as well.
 
 Add the installed command to your MCP client's stdio configuration. Use an absolute path. On Windows the entry point is `.venv\Scripts\heal-mcp.exe`.
 
@@ -67,7 +75,7 @@ heal-mcp init --directory /path/to/test-project
 
 ## Capture evidence in Playwright
 
-The optional fixture lives in the [TypeScript source checkout](src/playwright.ts). Import its `test` export to use `heal.checkLocator()`:
+The optional fixture lives in the [TypeScript source checkout](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/src/playwright.ts). Import its `test` export to use `heal.checkLocator()`:
 
 ```ts
 const report = await heal.checkLocator({
@@ -81,9 +89,9 @@ const report = await heal.checkLocator({
 
 After an attachment timeout, the fixture enumerates all interactive candidates in the configured scopes, reads their accessibility snapshots, and attaches a JSON report. Pass `report.evidence` as the `evidence` argument to `propose_locator_repair`. Pass `root: frame` when diagnosing a locator inside an iframe.
 
-`proposed` means only the scorer ran. `matched_in_browser` means a unique visible locator resolved. `action_ready` additionally means it was enabled, its bounding box stayed stable, and its center was unobscured at the time of the check. Run the original action and assertions to verify behavior. The fixture leaves edits and replay to the caller.
+`proposed` means only the scorer ran. `matched_in_browser` means a unique visible locator resolved. `action_ready` additionally means it was enabled, its bounding box stayed stable, and its center was unobscured at the time of the check. Run the original action and assertions to verify behavior. Only an explicit caller-provided `verifyEffect` callback can return a successful post-action check and upgrade the result to `effect_verified`. The fixture leaves edits and replay to the caller.
 
-See the [integration example](docs/integration.md), [manual evidence recipe](docs/manual-evidence.md), [configuration and feedback guide](docs/configuration.md), and [GitHub Actions artifact pattern](docs/ci.md). Audit logging and approved-repair memory are optional and local. An accepted memory entry expires and still yields only a proposal requiring live browser verification.
+See the [integration example](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/integration.md), [manual evidence recipe](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/manual-evidence.md), [configuration and feedback guide](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/configuration.md), and [GitHub Actions artifact pattern](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/ci.md). Audit logging and approved-repair memory are optional and local. An accepted memory entry expires and still yields only a proposal requiring live browser verification.
 
 ## Reproducible accuracy check
 
@@ -94,14 +102,15 @@ Run `npm ci && npx playwright install chromium --only-shell && npm run benchmark
 | 0.1.0a1, historical comparison lane | 10 | 5 | 3 | 0 | 2 |
 | 0.2.0, core lane | 16 | 11 | 3 | 0 | 2 |
 | 0.3.0, core lane | 16 | 11 | 3 | 0 | 2 |
+| 0.4.0, core lane | 16 | 11 | 3 | 0 | 2 |
 
 The 16-case lane includes shadow DOM, an iframe root, duplicate names, counted and Unicode labels, test ID recovery, and changed label plus scope. The two misses remain a missing prior identity without approved memory and a simultaneous label and scope change without a stable test ID. These small local fixtures measure the listed cases, not production error rates.
 
 ## Project resources
 
-- [Benchmark results](benchmarks/RESULTS.md) compare repair accuracy, refusals, and false passes on local fixtures.
-- [Contributing](CONTRIBUTING.md) covers the code layout, tests, and release workflow.
-- [Changelog](CHANGELOG.md) and [GitHub releases](https://github.com/abhisheksrisaai/HEAL-MCP/releases) track shipped changes.
+- [Benchmark results](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/benchmarks/RESULTS.md) compare repair accuracy, refusals, and false passes on local fixtures.
+- [Contributing](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/CONTRIBUTING.md) covers the code layout, tests, and release workflow.
+- [Changelog](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/CHANGELOG.md) and [GitHub releases](https://github.com/abhisheksrisaai/HEAL-MCP/releases) track shipped changes.
 
 ## Browser benchmark v2
 
@@ -109,15 +118,15 @@ The benchmark runs the same 54 scenarios twice. The original run has no ID histo
 
 | Evidence | Repairs / 42 | Recall | Safe stops | Misses | False passes |
 |---|---:|---:|---:|---:|---:|
-| Original, before and after | 33 | 78.6% | 12 | 9 | 0 |
+| 0.4.0 without recorded IDs | 33 | 78.6% | 12 | 9 | 0 |
 | Recorded, previous engine (473df6c) | 33 | 78.6% | 12 | 9 | 0 |
-| Recorded, current source | 42 | 100% | 12 | 0 | 0 |
+| 0.4.0 with recorded IDs | 42 | 100% | 12 | 0 | 0 |
 
-All nine gains required prior evidence. For the recorded run, see [stable ID setup](https://github.com/abhisheksrisaai/HEAL-MCP/blob/main/docs/reliability.md#record-a-stable-dom-id-for-label-or-scope-changes). Use this only when the application guarantees persistent IDs. The table by category below covers the original evidence.
+All nine gains required prior evidence. For the recorded run, see [stable ID setup](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/reliability.md#record-a-stable-dom-id-for-label-or-scope-changes). Use this only when the application guarantees persistent IDs. The table by category below covers the original evidence.
 
 Run `HEAL_V2_OUTPUT=benchmarks/v2.json HEAL_RECORDED_OUTPUT=benchmarks/v2-recorded.json npm run benchmark:v2` and `python3 benchmarks/summarize.py benchmarks/v2.json` after installing Chromium and npm dependencies. Three deterministic label/order variants per category. Precision counts correct clicks among attempted actions. Recall uses fixable cases. Safe stops include six engine refusals and six blocked actions (hidden or disabled). Dashes indicate no denominator. These synthetic results do not predict field precision.
 
-On current main, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 in [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.3.0/benchmarks/v2.json). Two iframe, three virtualized and three responsive cases now pass. All eight ran the expected action. The 54 scenarios, click oracle, scoring thresholds and refusal cases are unchanged.
+In 0.4.0 without ID history, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 in [0.3.0](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.3.0/benchmarks/v2.json). Two iframe, three virtualized and three responsive cases now pass. All eight ran the expected action. The 54 scenarios, click oracle, scoring thresholds and refusal cases are unchanged.
 
 | Category | Repairs | Safe stops | Misses | False passes | Precision | Recall | Miss rate |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -141,4 +150,4 @@ On current main, 33 of 42 fixable cases passed (78.6% recall), up from 25 of 42 
 | virtualized | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0.0% |
 | Total | 33 | 12 | 9 | 0 | 100.0% | 78.6% | 21.4% |
 
-See the [reliability guide](docs/reliability.md), [review and scans](docs/actions.md), [MCP and reports](docs/platform.md), and [adapters and field evaluation](docs/adapters.md).
+See the [reliability guide](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/reliability.md), [review and scans](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/actions.md), [MCP and reports](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/platform.md), and [adapters and field evaluation](https://github.com/abhisheksrisaai/HEAL-MCP/blob/v0.4.0/docs/adapters.md).
