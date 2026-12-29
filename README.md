@@ -8,6 +8,10 @@ For example, two product rows can both contain an **Add to cart** button. Either
 
 ![HEAL-MCP rejects the bike-light decoy and verifies the backpack button in the browser.](https://raw.githubusercontent.com/abhisheksrisaai/HEAL-MCP/main/docs/assets/backpack-decoy.gif)
 
+## What changed in 0.5.2
+
+When a heading sits inside a nested title section and its button sits in the surrounding section, the Playwright fixture now checks the outermost matching region. Sibling regions with the same label still block verification. Newly captured scope labels use single spaces so indentation and line breaks stay out of evidence. Scoring thresholds are unchanged.
+
 ## What changed in 0.5.1
 
 A selector can still resolve after a refactor and point to the wrong button. With a prior recording, `checkLocator` and `heal.scan` now report `selector_retargeted` when the observed identity changes. Assert on the classification to fail CI. The fixture never proposes a replacement for this finding.

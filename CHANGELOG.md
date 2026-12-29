@@ -1,10 +1,14 @@
 # Changelog
 
+## [0.5.2](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.5.2)
+
+- Browser verification treats a matching wrapper and its nested title section as one region. Sibling regions with the same label still refuse with `scope_not_unique`.
+- New fingerprint recordings and live scope labels collapse runs of whitespace to a single space. Existing recordings remain untouched.
+
 ## [0.5.1](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.5.1)
 
 - Actionability checks now sample a bounded click-point grid and scroll fully off-screen controls into view before stability checks, expose the verified click position to effect callbacks, and refuse position-dependent repairs in the static codemod.
 - Silent selector retargeting detection: when a recorded selector still resolves but now points at a control whose role, name, scope, test ID, or trusted stable ID differs from the recording, `checkLocator` returns a `selector_retargeted` report instead of passing silently. Detection is report-only and requires prior recordings.
-- Nested scope deduplication: wrapper sections and the sections inside them that share one scope label now verify as a single outermost region instead of refusing as `scope_not_unique`. Sibling sections with the same label still refuse.
 
 ## [0.5.0](https://github.com/abhisheksrisaai/HEAL-MCP/releases/tag/v0.5.0)
 
